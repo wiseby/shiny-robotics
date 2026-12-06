@@ -14,15 +14,19 @@ PWM_HZ = 1000
 MOTOR_PINS = {0: (2, 3), 1: (4, 5)}
 
 
+def motor_pwm(gpio):
+    output = PWM(Pin(gpio, Pin.OUT, value=0))
+    output.duty_u16(0)
+    output.freq(PWM_HZ)
+    return output
+
+
 def run():
     motors = {}
     pico = Pico(motors, time)
     try:
         for motor_id, (forward, backward) in MOTOR_PINS.items():
-            motors[motor_id] = Motor(
-                PWM(Pin(forward, Pin.OUT, value=0), freq=PWM_HZ, duty_u16=0),
-                PWM(Pin(backward, Pin.OUT, value=0), freq=PWM_HZ, duty_u16=0),
-            )
+            motors[motor_id] = Motor(motor_pwm(forward), motor_pwm(backward))
         uart = UART(0, baudrate=UART_BAUD, tx=Pin(0), rx=Pin(1),
                     rxbuf=2048, txbuf=2048, timeout=0, timeout_char=0)
         link = PicoLink(pico)
