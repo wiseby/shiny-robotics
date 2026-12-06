@@ -4,16 +4,53 @@ The original Raspberry Pi Pico runs this firmware on MicroPython. It implements 
 
 ## Wiring and deployment
 
-UART0 uses 115200 baud, 8N1, with Pico GP0 as TX and GP1 as RX. Cross TX and RX to the Zero or a 3.3 V USB-to-UART adapter and connect the grounds. The Pico's USB port remains available for MicroPython deployment and the REPL.
+### Default pinout for the original Pico (RP2040)
 
-The example `MOTOR_PINS` in `main.py` maps logical motor 0 to GP2/GP3 and motor 1 to GP4/GP5. Set the map to match the actual driver before connecting motor power. Each pair drives the forward and reverse inputs of a two-input H-bridge that supports PWM and stops when both inputs are low. Connect the GPIOs to the driver logic inputs and power the motors through the driver.
+| Use | Pico GPIO by signal | Physical header pins | Status |
+| --- | --- | --- | --- |
+| Zero link, UART0 | TX GP0, RX GP1 | 1, 2 | Active |
+| Motor 0 | Forward GP14, reverse GP15 | 19, 20 | Active |
+| Motor 1 | Forward GP4, reverse GP5 | 6, 7 | Active |
+| Sensor bus, I²C1 | SDA GP2, SCL GP3 | 4, 5 | Reserved |
+| Quadrature encoders | A/B GP6/GP7 and GP10/GP11 | 9/10 and 14/15 | Reserved |
+| Auxiliary serial, UART1 | TX GP8, RX GP9 | 11, 12 | Reserved |
+| General expansion or second sensor bus, I²C0 | SDA GP12, SCL GP13 when used for I²C | 16, 17 | Reserved |
+| Radio or shared SPI0 | MISO GP16, CSN GP17, SCK GP18, MOSI GP19 | 21, 22, 24, 25 | Reserved |
+| nRF24L01+ control | CE GP20, optional IRQ GP21 | 26, 27 | Reserved |
+| Servo PWM or general-purpose I/O | GP22 | 29 | Reserved |
+| Analog inputs | ADC0 GP26, ADC1 GP27, ADC2 GP28 | 31, 32, 34 | Reserved |
+
+This layout follows the current bench wiring and groups SPI0 on one side of the Pico. Either I²C bus can host multiple sensors with distinct addresses. Use pull-ups to 3.3 V and check which ones are already fitted to the sensor boards. SPI devices can share MISO, MOSI and SCK with a separate chip select per device, subject to bus and device compatibility. The adjacent encoder pairs also leave open the option of using PIO.
+
+Motor 0 uses PWM slice 7 and motor 1 uses slice 2. GP22 uses slice 3, so a servo there can set its own frequency. GP20/GP21 mirror the motor 1 PWM channels on GP4/GP5. They can still be used as ordinary GPIO for the radio. Keep GP26–GP28 available for analog signals where possible. See the [official Pico pinout](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008309-DS-1-Pico-R3-A4-Pinout.pdf) and the [MicroPython RP2 PWM reference](https://docs.micropython.org/en/v1.28.0/rp2/quickref.html#pwm-pulse-width-modulation).
+
+UART0 uses 115200 baud, 8N1. Cross TX and RX to the Zero or a 3.3 V USB-to-UART adapter and connect the grounds. The USB port is available for MicroPython deployment and the REPL.
+
+Each motor pair drives the logic inputs of a two-input H-bridge that accepts PWM and stops with both inputs low. Use 3.3 V-compatible signals, power the motors through the driver and connect the driver logic ground to Pico ground. Driver boards with separate direction and enable inputs, or servo or stepper interfaces, require firmware driver support for their signaling.
+
+### Per-robot overrides
+
+Put a `pins.json` in the root of the Pico filesystem and reboot to apply it. The optional `uart` field is `[controller, TX GPIO, RX GPIO]`. The optional `motors` field replaces the whole list of `[forward GPIO, reverse GPIO]` pairs, in logical motor ID order starting at 0. Use an empty list for a UART-only build. Omitted fields use the defaults from [pin_config.py](pin_config.py). Example for a one-motor robot that uses UART1:
+
+```json
+{
+  "uart": [1, 8, 9],
+  "motors": [[14, 15]]
+}
+```
+
+For the earlier motor 0 wiring on GP2/GP3, use `{"motors": [[2, 3], [4, 5]]}` and choose another I²C pair if adding sensors. The firmware rejects invalid UART pin selections, duplicate GPIO assignments and motor inputs sharing a PWM channel before initializing the hardware. The reserved expansion assignments are wiring suggestions and are available for custom configurations until used by an attached peripheral.
+
+### Deploy over USB
 
 From the repository root, with the Pico connected over USB and running MicroPython:
 
 ```sh
-mpremote connect /dev/ttyACM0 fs cp firmware/robot_program.py firmware/robot_runtime.py firmware/pico_link.py firmware/motors.py firmware/main.py :
+mpremote connect /dev/ttyACM0 fs cp firmware/robot_program.py firmware/robot_runtime.py firmware/pico_link.py firmware/motors.py firmware/pin_config.py firmware/main.py :
 mpremote connect /dev/ttyACM0 reset
 ```
+
+To apply a local override, run `mpremote connect /dev/ttyACM0 fs cp pins.json :pins.json` before resetting. To restore the defaults, remove `:pins.json` with `mpremote connect /dev/ttyACM0 fs rm :pins.json` and reset.
 
 Upload a small program and check for `ready`, then send Start and poll Status for `completed`. For a motor test, use set speed, forward, a short wait and an explicit motor stop. Send Stop during the wait to test cancellation.
 
@@ -21,7 +58,7 @@ Upload a small program and check for `ready`, then send Start and poll Status fo
 
 - Requests accept LF or CRLF and up to 8192 bytes before LF. Oversized lines are discarded through the next LF. Keep one request outstanding and reuse its IDs on retry.
 - A successful completion preserves motor output and configured speed across invocations, matching the simulator. Include `motor.stop` in the program when output should stop on completion. Cancellation and runtime failure attempt to stop every output. Configured speeds start at zero on boot.
-- Execution IDs increase during a paired session. Reset both endpoints together to begin a fresh ID sequence. The current FastAPI implementation uses its in-process simulator. A host serial bridge is needed to connect it to this UART endpoint.
+- Execution IDs increase during a paired session. Reset both endpoints together to begin a fresh ID sequence. To connect FastAPI to this UART endpoint, select the device in the [Zero setup](../zero/README.md#connect-a-physical-pico).
 - Physical reconnect, a link-loss watchdog, radio framing and sensor results remain open under the [architecture](../docs/architecture.md#open-decisions).
 
 Run the host-side checks with `python -m unittest discover -s firmware`. They exercise the protocol, task queue and PWM command logic with a fake clock and outputs.
@@ -30,7 +67,7 @@ Run the host-side checks with `python -m unittest discover -s firmware`. They ex
 
 Open `minicom -D /dev/ttyUSB0 -b 115200` with 8N1 and both flow-control settings off. Paste **one JSON line at a time**, then send LF with **Ctrl+J** if the paste did not include a newline. **Ctrl+A**, then **E**, toggles local echo. Wait for each reply before sending the next line.
 
-The IDs below assume a freshly restarted Pico. If you've already run a program since reboot, pick a higher execution ID for each new upload and use it in the associated requests. Keep both IDs and the payload identical when retrying a request. For motor tests, secure the robot with its wheels clear, connect the motor through its driver, and check the active `MOTOR_PINS` mapping in `main.py`.
+The IDs below assume a freshly restarted Pico. If you've already run a program since reboot, pick a higher execution ID for each new upload and use it in the associated requests. Keep both IDs and the payload identical when retrying a request. For motor tests, secure the robot with its wheels clear, connect the motor through its driver, and check the default pinout or the Pico's `pins.json` if present.
 
 ### 1. Wait, status, and safe retries
 
