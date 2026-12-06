@@ -5,7 +5,7 @@ const isNonNegativeInteger = (value) => Number.isInteger(value) && value >= 0;
 /**
  * Validates canonical v1 data. Supply motorIds when the target robot is known.
  */
-export function validateProgram(program, {motorIds} = {}) {
+export function validateProgram(program, {motorIds, template = false} = {}) {
   const errors = [];
   const report = (path, code, message) => {
     errors.push({path, code, message, programId: program?.program_id});
@@ -46,42 +46,46 @@ export function validateProgram(program, {motorIds} = {}) {
       report(location, code, message);
       errors[errors.length - 1].taskId = task.id;
     };
-    validateSteps(task.steps, `${path}.steps`, false, motorIds, reportStep);
+    validateSteps(task.steps, `${path}.steps`, false, motorIds, template, reportStep);
   }
   return {valid: errors.length === 0, errors};
 }
 
-function validateSteps(steps, path, inBranch, motorIds, report) {
+function validateSteps(steps, path, inBranch, motorIds, template, report) {
   if (!Array.isArray(steps)) {
     report(path, 'invalid_steps', 'Steps must be an array.');
     return;
   }
   for (const [index, step] of steps.entries()) {
-    validateStep(step, `${path}[${index}]`, inBranch, motorIds, report);
+    validateStep(step, `${path}[${index}]`, inBranch, motorIds, template, report);
   }
 }
 
-function validateStep(step, path, inBranch, motorIds, report) {
+function validateStep(step, path, inBranch, motorIds, template, report) {
   if (!isObject(step)) {
     report(path, 'invalid_step', 'Step must be an object.');
     return;
   }
+  // The hub generator has already checked expression shapes.
+  const isExpression = (value) => template && isObject(value);
   switch (step.op) {
     case 'motor.set_speed':
     case 'motor.forward':
     case 'motor.backward':
     case 'motor.stop':
-      if (!isNonNegativeInteger(step.motor)) {
-        report(`${path}.motor`, 'invalid_motor', 'Motor ID must be a non-negative integer.');
-      } else if (motorIds && !motorIds.has(step.motor)) {
-        report(`${path}.motor`, 'unavailable_motor', 'Motor ID is unavailable on this robot.');
+      if (!isExpression(step.motor)) {
+        if (!isNonNegativeInteger(step.motor)) {
+          report(`${path}.motor`, 'invalid_motor', 'Motor ID must be a non-negative integer.');
+        } else if (motorIds && !motorIds.has(step.motor)) {
+          report(`${path}.motor`, 'unavailable_motor', 'Motor ID is unavailable on this robot.');
+        }
       }
-      if (step.op === 'motor.set_speed' && (!isNonNegativeInteger(step.speed) || step.speed > 100)) {
+      if (step.op === 'motor.set_speed' && !isExpression(step.speed) && (!isNonNegativeInteger(step.speed) || step.speed > 100)) {
         report(`${path}.speed`, 'invalid_speed', 'Motor speed must be an integer from 0 to 100.');
       }
       break;
     case 'wait':
-      if (!isNonNegativeInteger(step.duration_ms)) {
+      if (!isExpression(step.duration_ms) && !isNonNegativeInteger(step.duration_ms)) {
         report(`${path}.duration_ms`, 'invalid_duration', 'Wait duration must be a non-negative integer.');
       }
       break;
@@ -94,7 +98,7 @@ function validateStep(step, path, inBranch, motorIds, report) {
         for (const [index, branch] of step.branches.entries()) {
           const branchPath = `${path}.branches[${index}]`;
           if (isObject(branch)) {
-            validateSteps(branch.steps, `${branchPath}.steps`, true, motorIds, report);
+            validateSteps(branch.steps, `${branchPath}.steps`, true, motorIds, template, report);
           } else {
             report(branchPath, 'invalid_branch', 'Branch must be an object.');
           }

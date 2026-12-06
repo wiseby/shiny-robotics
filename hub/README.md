@@ -1,23 +1,20 @@
-# Shiny Robotics Blockly editor
+# Shiny Robotics Blockly Hub v1
 
-Build robot programs visually and inspect the generated Program JSON v1 beside the workspace.
+Build robot programs visually and inspect the generated [Hub Program JSON v1](../docs/hub-program-format-v1.md) beside the workspace.
 
 ```sh
 npm ci
 npm start
-npm run build
 npm test
+npm run build
 ```
 
-`npm start` opens the development server. The production build is written to `dist/`.
+Connect Hub blocks in a single sequence. Add an **Execute on robot** block wherever the hub should run a robot program. Connect one or more **Task** blocks inside it, then add motor, wait and parallel instructions to each task. Tasks in the same container retain the robot format's cooperative concurrency.
 
-Add a Task from the toolbox, then connect motor, wait, and parallel instructions inside its body. Each Task gets an automatic ID based on workspace position, starting with `main`, then `task-2`, `task-3`, and so on. The parallel block always has two branches. A branch may be empty, and the rest of the task follows the parallel operation in the generated steps.
+Use **Values** blocks in hub steps and in robot instructions with value inputs. For example, set a hub variable and connect a reference to it as the speed in a robot container. The Zero resolves the reference when the container runs. The editor saves the workspace and program ID in browser storage and wraps tasks from the previous editor in a single robot container on first load.
 
-The editor saves Blockly workspace data in browser local storage so block positions and connections can be restored. The Program JSON preview contains the robot instructions defined by the [canonical v1 specification](../docs/program-format-v1.md). The editor shows the preview when both the workspace and generated program pass validation.
+Open **Run** to submit a valid program, stop the active run or inspect the latest status and events. The production files in `dist/` use the [Zero API](../docs/communication-protocol-v1.md#browser-to-zero) on the same origin. To run the development server against a separate Zero API, set its URL before starting webpack.
 
-| Location | Purpose |
-| --- | --- |
-| `src/blocks/` and `src/toolbox.js` | Block definitions and toolbox categories |
-| `src/generators/program-json.js` | Blockly-to-program conversion |
-| `src/validation/` | Workspace checks and independent Program JSON validation |
-| `src/serialization.js` | Local workspace persistence |
+```sh
+SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
+```

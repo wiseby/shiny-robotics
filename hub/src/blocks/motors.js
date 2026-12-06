@@ -20,7 +20,7 @@ export const blocks = Blockly.common.createBlockDefinitionsFromJsonArray([
   {type: 'robot_motor_stop', message0: 'Stop %1', args0: [motor]},
 ].map((definition) => ({
   ...definition,
-  previousStatement: null,
-  nextStatement: null,
+  previousStatement: 'RobotStep',
+  nextStatement: 'RobotStep',
   colour: 230,
 })));

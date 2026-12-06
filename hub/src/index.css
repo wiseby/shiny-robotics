@@ -1,45 +1,116 @@
 body {
   margin: 0;
-  max-width: 100vw;
+  color: #172935;
+  background: #f7fafb;
+  font: 1rem system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
 }
 
-pre,
-code {
-  overflow: auto;
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  background: #173642;
+  color: white;
+}
+
+h1, h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.toolbar input {
+  font: inherit;
+  max-width: 100%;
 }
 
 #pageContainer {
   display: flex;
-  width: 100%;
-  max-width: 100vw;
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
 }
 
 #blocklyDiv {
-  flex-basis: 100%;
-  height: 100%;
+  flex: 1;
   min-width: 0;
 }
 
 #outputPane {
-  display: flex;
-  flex-direction: column;
-  width: 400px;
-  flex: 0 0 min(400px, 40vw);
+  flex: 0 0 min(24rem, 38vw);
+  box-sizing: border-box;
   overflow: auto;
-  margin: 1rem;
+  padding: 1rem;
+  border-inline-start: 1px solid #cad7dc;
+  overflow-wrap: anywhere;
+}
+
+#run-drawer {
+  border-bottom: 1px solid #cad7dc;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.run-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+button {
+  font: inherit;
+  padding: 0.35rem 0.65rem;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.75rem;
+}
+
+dd {
+  margin: 0;
+}
+
+#run-events {
+  max-height: 12rem;
+  overflow: auto;
+  padding-inline-start: 2rem;
 }
 
 #program-output {
-  margin: 0;
+  overflow: auto;
   padding: 0.75rem;
-  background-color: rgb(247, 240, 228);
+  background: #e8f0f3;
 }
 
-#program-output:empty {
+#program-output:empty,
+#run-drawer p:empty,
+#run-events:empty {
   display: none;
 }
 
-#program-errors {
-  white-space: pre-line;
+#program-errors, #run-failure {
+  color: #9a321d;
+}
+
+@media (max-width: 650px) {
+  #pageContainer {
+    flex-direction: column;
+  }
+
+  #outputPane {
+    flex: 0 1 auto;
+    max-height: 45%;
+    border-inline-start: 0;
+    border-top: 1px solid #cad7dc;
+  }
 }

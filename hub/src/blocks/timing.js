@@ -12,8 +12,8 @@ export const blocks = Blockly.common.createBlockDefinitionsFromJsonArray([
       max: Math.floor(Number.MAX_SAFE_INTEGER / 1000),
       precision: 1,
     }],
-    previousStatement: null,
-    nextStatement: null,
+    previousStatement: 'RobotStep',
+    nextStatement: 'RobotStep',
     colour: 45,
   },
 ]);

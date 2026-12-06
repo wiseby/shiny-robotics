@@ -6,51 +6,59 @@
 
 import * as Blockly from 'blockly';
 import {blocks as controlBlocks} from './blocks/control.js';
+import {blocks as hubBlocks} from './blocks/hub.js';
 import {blocks as motorBlocks} from './blocks/motors.js';
 import {blocks as taskBlocks} from './blocks/tasks.js';
 import {blocks as timingBlocks} from './blocks/timing.js';
-import {workspaceToProgram} from './generators/program-json.js';
+import {workspaceToHubProgram} from './generators/hub-json.js';
+import {setupRunDrawer} from './run-drawer.js';
 import {save, load} from './serialization.js';
 import {toolbox} from './toolbox.js';
-import {validateProgram} from './validation/program.js';
-import {validateWorkspace} from './validation/workspace.js';
 import './index.css';
 
-Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks});
+Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks, ...hubBlocks});
 
 const workspace = Blockly.inject(document.getElementById('blocklyDiv'), {toolbox});
+const programId = document.getElementById('program-id');
 const output = document.getElementById('program-output');
 const feedback = document.getElementById('program-errors');
+const storageStatus = document.getElementById('storage-status');
+const setRunProgram = setupRunDrawer();
 
-load(workspace);
+try {
+  programId.value = load(workspace) ?? programId.value;
+} catch {
+  storageStatus.textContent = 'The saved workspace could not be restored.';
+}
 updatePreview();
 
 workspace.addChangeListener((event) => {
   const finishedDragging = event.type === Blockly.Events.BLOCK_DRAG && !event.isStart;
   if (workspace.isDragging() || (event.isUiEvent && !finishedDragging)) return;
-  save(workspace);
-  updatePreview();
+  update();
 });
+programId.addEventListener('input', update);
+new ResizeObserver(() => Blockly.svgResize(workspace)).observe(document.getElementById('blocklyDiv'));
 
-function updatePreview() {
-  const workspaceResult = validateWorkspace(workspace);
-  if (!workspaceResult.valid) {
-    showErrors(workspaceResult.errors);
-    return;
+function update() {
+  try {
+    save(workspace, programId.value);
+    storageStatus.textContent = '';
+  } catch {
+    storageStatus.textContent = 'The workspace could not be saved in this browser.';
   }
-
-  const program = workspaceToProgram(workspace);
-  const programResult = validateProgram(program);
-  if (!programResult.valid) {
-    showErrors(programResult.errors);
-    return;
-  }
-
-  feedback.textContent = '';
-  output.textContent = JSON.stringify(program, null, 2);
+  updatePreview();
 }
 
-function showErrors(errors) {
-  output.textContent = '';
-  feedback.textContent = errors.map(({path, message}) => path ? `${path}: ${message}` : message).join('\n');
+function updatePreview() {
+  try {
+    const program = workspaceToHubProgram(workspace, programId.value);
+    feedback.textContent = '';
+    output.textContent = JSON.stringify(program, null, 2);
+    setRunProgram(program);
+  } catch (error) {
+    output.textContent = '';
+    feedback.textContent = error.message;
+    setRunProgram(null);
+  }
 }

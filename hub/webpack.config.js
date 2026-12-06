@@ -38,6 +38,12 @@ module.exports = (env, argv) => {
     // Set the output path to the `build` directory
     // so we don't clobber production builds.
     config.output.path = path.resolve(__dirname, 'build');
+    if (process.env.SHINY_ROBOTICS_ZERO_URL) {
+      config.devServer.proxy = [{
+        context: ['/api'],
+        target: process.env.SHINY_ROBOTICS_ZERO_URL,
+      }];
+    }
 
     // Generate source maps for our code for easier debugging.
     // Not suitable for production builds. If you want source maps in
