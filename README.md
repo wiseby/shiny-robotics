@@ -20,6 +20,10 @@ Shiny Robotics is an educational robotics platform for children to assemble simp
 
 The browser submits the complete hub program to the Zero and polls it for run status. A run continues if the browser disconnects. The Zero executes hub steps sequentially, including variables, conditions, loops, and waits. At each inline robot container, it resolves inputs, uploads a concrete robot program, starts it separately, and waits for the outcome before advancing.
 
+## FastAPI simulator
+
+Run the Blockly web server and submit Hub Program JSON to a simulated Pico. [Setup and API examples](zero/README.md).
+
 ## Development status
 
 The first integration milestone uses a Pico simulator. The simulator is a development component that implements the Pico's JSON Lines interface. It lets us exercise upload, start, status, and cancellation without connecting motors.

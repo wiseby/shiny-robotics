@@ -1,0 +1,7 @@
+node_modules/
+
+# Blockly webpack output
+/blockly-app/build/
+/blockly-app/dist/
+/hub/build/
+/hub/dist/
