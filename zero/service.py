@@ -1,0 +1,330 @@
+"""Single-run service and background hub interpreter."""
+
+import logging
+import time
+from collections import deque
+from copy import deepcopy
+from dataclasses import dataclass, field
+from threading import Condition, Event, Thread
+from uuid import uuid4
+
+from .pico import ROBOT_STATES, TERMINAL, decode_line, encode_line
+from .programs import (
+    ProgramError, boolean, evaluate, nonnegative_integer, pointer,
+    resolve_robot, scalar, validate_hub,
+)
+
+LOGGER = logging.getLogger(__name__)
+
+
+class Cancelled(Exception):
+    pass
+
+
+@dataclass
+class Run:
+    program: dict
+    run_id: str = field(default_factory=lambda: uuid4().hex)
+    state: str = "accepted"
+    step_path: str | None = None
+    robot_execution: dict | None = None
+    error: dict | None = None
+    stop: Event = field(default_factory=Event)
+    events: deque = field(default_factory=lambda: deque(maxlen=100))
+    event_sequence: int = 0
+
+    def record(self, kind, message):
+        self.event_sequence += 1
+        self.events.append({
+            "seq": self.event_sequence, "kind": kind, "message": message,
+            "step_path": self.step_path,
+        })
+
+    def snapshot(self):
+        return {
+            "run_id": self.run_id, "program_id": self.program["program_id"], "state": self.state,
+            "step_path": self.step_path, "robot_execution": deepcopy(self.robot_execution),
+            "error": deepcopy(self.error), "events": deepcopy(list(self.events)),
+        }
+
+
+class RunService:
+    def __init__(self, transport, motor_ids=(0, 1), *, request_timeout=1.0, retries=1, poll_interval=0.25):
+        self.transport = transport
+        self.motor_ids = frozenset(motor_ids)
+        self.request_timeout = request_timeout
+        self.retries = retries
+        self.poll_interval = poll_interval
+        self.condition = Condition()
+        self.run = None
+        self.pico_link = "unknown"
+        self.execution_id = 0
+        self.request_id = 0
+        self.closing = False
+        self.worker = Thread(target=self.work, name="hub-interpreter")
+
+    def start(self):
+        self.worker.start()
+
+    def close(self):
+        with self.condition:
+            self.closing = True
+            if self.run is not None and self.run.state not in TERMINAL:
+                self.request_stop(self.run)
+            self.condition.notify()
+        self.worker.join()
+
+    def snapshot(self):
+        with self.condition:
+            return {"pico_link": self.pico_link, "run": self.run.snapshot() if self.run else None}
+
+    def submit(self, program):
+        validate_hub(program, self.motor_ids)
+        with self.condition:
+            if self.closing or self.run is not None and self.run.state not in TERMINAL:
+                raise ProgramError("RUN_ACTIVE", "The interpreter is already occupied")
+            self.run = Run(program)
+            self.run.record("accepted", "Program accepted")
+            self.condition.notify()
+            return self.snapshot()
+
+    def stop_run(self, run_id):
+        with self.condition:
+            run = self.run
+            if run is None or run.run_id != run_id:
+                raise ProgramError("RUN_NOT_FOUND", "Run ID does not match the retained run")
+            if run.state in TERMINAL:
+                return 200, self.snapshot()
+            self.request_stop(run)
+            return 202, self.snapshot()
+
+    def request_stop(self, run):
+        if not run.stop.is_set():
+            run.stop.set()
+            run.state = "stopping"
+            run.record("stop_requested", "Stop requested")
+
+    def work(self):
+        while True:
+            with self.condition:
+                self.condition.wait_for(
+                    lambda: self.closing or self.run is not None and self.run.state not in TERMINAL
+                )
+                run = self.run
+                if self.closing and (run is None or run.state in TERMINAL):
+                    return
+            self.execute(run)
+
+    def update(self, run, state, *, path=None):
+        with self.condition:
+            self.check_stop(run)
+            run.state = state
+            if path is not None:
+                run.step_path = path
+
+    @staticmethod
+    def check_stop(run):
+        if run.stop.is_set():
+            raise Cancelled
+
+    def execute(self, run):
+        error = None
+        try:
+            self.update(run, "running")
+            self.steps(run, run.program["steps"], {}, "/steps")
+        except Cancelled:
+            pass
+        except ProgramError as exc:
+            error = exc.detail
+        except Exception:
+            LOGGER.exception("Unexpected interpreter failure")
+            error = ProgramError("INTERNAL_ERROR", "Interpreter failed unexpectedly", run.step_path).detail
+
+        with self.condition:
+            if run.stop.is_set():
+                run.state = "cancelled"
+                run.record("cancelled", "Run cancelled")
+            elif error:
+                run.state = "failed"
+                run.error = error
+                run.record("failed", error["message"])
+            else:
+                run.state = "completed"
+                run.step_path = None
+                run.record("completed", "Run completed")
+
+    def steps(self, run, steps, variables, path):
+        for index, step in enumerate(steps):
+            location = pointer(path, index)
+            self.update(run, "running", path=location)
+            op = step["op"]
+            if op == "set_variable":
+                variables[step["name"]] = evaluate(step["value"], variables, f"{location}/value")
+            elif op == "wait":
+                field_path = f"{location}/duration_ms"
+                duration = nonnegative_integer(evaluate(step["duration_ms"], variables, field_path), field_path)
+                if duration:
+                    self.update(run, "waiting")
+                    self.wait_ms(run, duration)
+                    self.update(run, "running")
+            elif op == "if":
+                field_path = f"{location}/condition"
+                branch = "then" if boolean(evaluate(step["condition"], variables, field_path), field_path) else "else"
+                self.steps(run, step.get(branch, []), variables, f"{location}/{branch}")
+            elif op in ("repeat", "while"):
+                self.loop(run, step, variables, location)
+            else:
+                self.container(run, step, variables, location)
+
+    def wait_ms(self, run, duration):
+        deadline = time.monotonic_ns() + duration * 1_000_000
+        while (remaining := deadline - time.monotonic_ns()) > 0:
+            run.stop.wait(min(remaining, 1_000_000_000) / 1_000_000_000)
+            self.check_stop(run)
+
+    def loop(self, run, step, variables, path):
+        count = None
+        if step["op"] == "repeat":
+            count_path = f"{path}/count"
+            count = nonnegative_integer(evaluate(step["count"], variables, count_path), count_path)
+        condition_path = f"{path}/condition"
+        while count != 0:
+            self.update(run, "running", path=path)
+            if count is None:
+                if not boolean(evaluate(step["condition"], variables, condition_path), condition_path):
+                    return
+                if not step["steps"]:
+                    run.stop.wait(0.01)
+            else:
+                if not step["steps"]:
+                    return
+                count -= 1
+            self.steps(run, step["steps"], variables, f"{path}/steps")
+
+    def container(self, run, step, variables, path):
+        program = resolve_robot(step["program"], variables, path, self.motor_ids)
+        with self.condition:
+            self.update(run, "waiting_for_robot")
+            self.execution_id += 1
+            run.robot_execution = {"execution_id": self.execution_id, "state": "unknown"}
+
+        clean_up = False
+        try:
+            response = self.request(run, "upload", program=program)
+            clean_up = True
+            if response["state"] != "ready":
+                raise ProgramError("PROTOCOL_ERROR", "Upload did not return ready", path)
+            response = self.start_robot(run)
+            while response["state"] == "running":
+                run.stop.wait(self.poll_interval)
+                response = self.request(run, "status")
+            if response["state"] == "failed":
+                failure = response["error"]
+                raise ProgramError("ROBOT_RUNTIME_ERROR", failure["message"], path, failure["step_path"])
+            if response["state"] != "completed":
+                raise ProgramError("PROTOCOL_ERROR", f"Unexpected robot state {response['state']}", path)
+
+            bindings = self.bindings(step.get("outputs", {}), response["results"], path)
+            with self.condition:
+                self.check_stop(run)
+                variables.update(bindings)
+                run.record("container_finished", "Robot container finished")
+                run.state = "running"
+        except Exception:
+            if clean_up:
+                self.stop_robot(run)
+            raise
+
+    @staticmethod
+    def bindings(outputs, results, path):
+        bindings = {}
+        for result, name in outputs.items():
+            field_path = pointer(f"{path}/outputs", result)
+            if result not in results:
+                raise ProgramError("MISSING_RESULT", f"Robot did not return {result!r}", field_path)
+            if not scalar(results[result]):
+                raise ProgramError("INVALID_RESULT", f"Robot result {result!r} is not a scalar", field_path)
+            bindings[name] = results[result]
+        return bindings
+
+    def start_robot(self, run):
+        for attempt in range(2):
+            try:
+                return self.request(run, "start", announce_start=attempt == 0)
+            except ProgramError as exc:
+                if exc.detail["code"] != "COMMUNICATION_TIMEOUT":
+                    raise
+            response = self.request(run, "status")
+            if response["state"] != "ready":
+                return response
+        raise ProgramError("COMMUNICATION_TIMEOUT", "Could not establish that the robot started", run.step_path)
+
+    def stop_robot(self, run):
+        try:
+            response = self.request(run, "stop", cleanup=True)
+            if response["state"] not in TERMINAL:
+                self.observe(run, "ok", "unknown")
+        except ProgramError:
+            self.observe(run, self.pico_link, "unknown")
+
+    def observe(self, run, link, state=None):
+        with self.condition:
+            self.pico_link = link
+            if state is not None:
+                run.robot_execution["state"] = state
+
+    def request(self, run, op, *, cleanup=False, announce_start=False, **fields):
+        self.request_id += 1
+        request_id = str(self.request_id)
+        execution_id = run.robot_execution["execution_id"]
+        line = encode_line({
+            "version": 1, "request_id": request_id, "execution_id": execution_id,
+            "op": op, **fields,
+        })
+        attempts = 1 if op == "start" else self.retries + 1
+        for _ in range(attempts):
+            if not cleanup:
+                with self.condition:
+                    # This check authorizes the following transmission, including Start.
+                    self.check_stop(run)
+                    if announce_start:
+                        run.record("container_started", "Robot container started")
+            try:
+                replies = self.transport.exchange(line, self.request_timeout)
+                for reply in replies:
+                    response = decode_line(reply)
+                    if response.get("request_id") != request_id or response.get("execution_id") != execution_id:
+                        continue
+                    return self.accept_response(run, response)
+            except (TimeoutError, OSError):
+                pass
+            except (ValueError, RecursionError) as exc:
+                self.observe(run, "unreachable", "unknown")
+                raise ProgramError("PROTOCOL_ERROR", "Invalid robot response", run.step_path) from exc
+        self.observe(run, "unreachable", "unknown")
+        raise ProgramError("COMMUNICATION_TIMEOUT", f"Robot did not answer {op}", run.step_path)
+
+    def accept_response(self, run, response):
+        state = response.get("state")
+        ok = response.get("ok")
+        failure = response.get("error")
+        results = response.get("results")
+        valid_error = (
+            isinstance(failure, dict) and isinstance(failure.get("code"), str)
+            and isinstance(failure.get("message"), str) and "step_path" in failure
+            and (failure["step_path"] is None or isinstance(failure["step_path"], str))
+        )
+        if type(response.get("version")) is int and response["version"] == 1 and type(response["execution_id"]) is int:
+            if ok is False and valid_error:
+                self.observe(run, "ok")
+                raise ProgramError("ROBOT_REJECTED", f"{failure['code']}: {failure['message']}",
+                                   run.step_path, failure["step_path"])
+            if (ok is True and isinstance(state, str) and state in ROBOT_STATES
+                    and {"results", "error"} <= response.keys()
+                    and (valid_error if state == "failed" else failure is None)
+                    and (isinstance(results, dict) if state == "completed" else results is None)):
+                self.observe(run, "ok", state)
+                return response
+
+        self.observe(run, "unreachable", "unknown")
+        raise ProgramError("PROTOCOL_ERROR", "Invalid correlated robot response", run.step_path)

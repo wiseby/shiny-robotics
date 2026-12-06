@@ -62,6 +62,10 @@ The current proposal is:
 
 These are design directions; the exact schemas and protocol are not yet finalized. See the project status and specifications as they are added.
 
+## FastAPI simulator
+
+Run the Blockly web server and submit Hub Program JSON to a simulated Pico. [Setup and API examples](zero/README.md).
+
 ## Development status
 
 The project is at an early stage.

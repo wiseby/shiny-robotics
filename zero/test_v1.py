@@ -1,0 +1,202 @@
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+
+from fastapi.testclient import TestClient
+
+from .app import create_app
+from .pico import SimulatedPico, decode_line, encode_line
+
+
+def hub_program(*steps):
+    return {"format": "shiny-robotics-hub", "version": 1, "program_id": "test", "steps": steps}
+
+
+def container(*steps):
+    return {
+        "op": "execute_on_robot",
+        "program": {
+            "format": "shiny-robotics", "version": 1, "program_id": "robot-test",
+            "tasks": [{"id": "main", "steps": steps}],
+        },
+    }
+
+
+class RunTests(unittest.TestCase):
+    def client(self, transport=None):
+        factory = (lambda: transport) if transport is not None else None
+        return self.enterContext(TestClient(create_app(
+            transport_factory=factory, request_timeout=0.1, poll_interval=0.005,
+        )))
+
+    def await_state(self, client, *states):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            snapshot = client.get("/api/runs/current").json()
+            if snapshot["run"] and snapshot["run"]["state"] in states:
+                return snapshot
+            time.sleep(0.005)
+        self.fail(f"Timed out waiting for {states!r}: {snapshot!r}")
+
+    def test_serves_blockly_alongside_api(self):
+        with TemporaryDirectory() as directory:
+            dist = Path(directory)
+            (dist / "index.html").write_text('<script src="bundle.js"></script>')
+            (dist / "bundle.js").write_text("/* Blockly bundle */")
+            with TestClient(create_app(dist_dir=dist)) as client:
+                self.assertIn("bundle.js", client.get("/").text)
+                self.assertEqual(client.get("/bundle.js").text, "/* Blockly bundle */")
+                self.assertIsNone(client.get("/api/runs/current").json()["run"])
+
+    def test_api_errors_and_stop(self):
+        client = self.client()
+        self.assertEqual(client.get("/api/runs/current").json(), {"pico_link": "unknown", "run": None})
+        self.assertEqual(client.post("/api/runs", content="{}").status_code, 415)
+        self.assertEqual(client.post("/api/runs", content="{", headers={"Content-Type": "application/json"}).status_code, 400)
+        program = hub_program({"op": "if", "condition": False, "then": [{"op": "wait", "duration_ms": True}]})
+        invalid = client.post("/api/runs", json=program)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.json()["error"]["step_path"], "/steps/0/then/0/duration_ms")
+
+        wait = hub_program({"op": "wait", "duration_ms": 100_000})
+        accepted = client.post("/api/runs", json=wait)
+        self.assertEqual(accepted.status_code, 202)
+        run_id = accepted.json()["run"]["run_id"]
+        self.await_state(client, "waiting")
+        self.assertEqual(client.post("/api/runs", json=wait).status_code, 409)
+        self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 202)
+        self.assertIn(client.post(f"/api/runs/{run_id}/stop").status_code, (200, 202))
+        cancelled = self.await_state(client, "cancelled")["run"]
+        self.assertEqual([event["kind"] for event in cancelled["events"]], ["accepted", "stop_requested", "cancelled"])
+
+        client.post("/api/runs", json=hub_program())
+        self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 404)
+        self.await_state(client, "completed")
+
+    def test_lost_start_replies_and_sequential_executions(self):
+        for delivered in (False, True):
+            with self.subTest(delivered=delivered):
+                pico = SimulatedPico()
+                requests = []
+
+                class DropStart:
+                    def exchange(self, line, timeout):
+                        request = decode_line(line)
+                        execution_id, op = request["execution_id"], request["op"]
+                        requests.append((execution_id, op, request.get("program")))
+                        if execution_id == 1 and op == "start" and len(requests) == 2:
+                            if delivered:
+                                pico.exchange(line, timeout)
+                            raise TimeoutError
+                        return pico.exchange(line, timeout)
+
+                with TestClient(create_app(transport_factory=DropStart, poll_interval=0.005)) as client:
+                    speed = {"op": "motor.set_speed", "motor": 0, "speed": {"var": "speed"}}
+                    program = hub_program(
+                        {"op": "set_variable", "name": "speed", "value": 20}, container(speed),
+                        {"op": "set_variable", "name": "speed", "value": 40}, container(speed),
+                    )
+                    self.assertEqual(client.post("/api/runs", json=program).status_code, 202)
+                    snapshot = self.await_state(client, "completed", "failed")
+                    self.assertEqual(snapshot["run"]["state"], "completed", snapshot)
+                    expected = [(1, "upload"), (1, "start"), (1, "status")]
+                    if not delivered:
+                        expected.append((1, "start"))
+                    self.assertEqual([(i, op) for i, op, _ in requests], expected + [(2, "upload"), (2, "start")])
+                    self.assertEqual(pico.motors[0].speed, 40)
+
+    def test_stop_after_upload_prevents_start(self):
+        pico = SimulatedPico()
+        uploaded, release = Event(), Event()
+        operations = []
+
+        class PauseUpload:
+            def exchange(self, line, timeout):
+                op = decode_line(line)["op"]
+                operations.append(op)
+                response = pico.exchange(line, timeout)
+                if op == "upload":
+                    uploaded.set()
+                    if not release.wait(timeout):
+                        raise TimeoutError
+                return response
+
+        client = self.client(PauseUpload())
+        accepted = client.post("/api/runs", json=hub_program(container(), container()))
+        self.assertTrue(uploaded.wait(1))
+        run_id = accepted.json()["run"]["run_id"]
+        try:
+            self.assertEqual(client.post(f"/api/runs/{run_id}/stop").json()["run"]["state"], "stopping")
+        finally:
+            release.set()
+        run = self.await_state(client, "cancelled")["run"]
+        self.assertEqual(run["robot_execution"]["state"], "cancelled")
+        self.assertEqual(operations, ["upload", "stop"])
+
+    def test_unreachable_robot_retries_and_marks_state_unknown(self):
+        pico = SimulatedPico()
+        requests = []
+
+        class Disconnect:
+            def exchange(self, line, timeout):
+                request = decode_line(line)
+                requests.append((request["op"], request["request_id"]))
+                if request["op"] in ("status", "stop"):
+                    raise TimeoutError
+                return pico.exchange(line, timeout)
+
+        client = self.client(Disconnect())
+        wait = {"op": "wait", "duration_ms": 100_000}
+        client.post("/api/runs", json=hub_program(container(wait), container()))
+        snapshot = self.await_state(client, "failed")
+        self.assertEqual(snapshot["pico_link"], "unreachable")
+        self.assertEqual(snapshot["run"]["error"]["code"], "COMMUNICATION_TIMEOUT")
+        self.assertEqual(snapshot["run"]["robot_execution"], {"execution_id": 1, "state": "unknown"})
+        self.assertEqual([op for op, _ in requests], ["upload", "start", "status", "status", "stop", "stop"])
+        self.assertEqual(requests[2], requests[3])
+        self.assertEqual(requests[4], requests[5])
+
+    def test_result_validation_and_runtime_error_path(self):
+        client = self.client()
+        step = container()
+        step["outputs"] = {"distance": "distance"}
+        client.post("/api/runs", json=hub_program(step))
+        error = self.await_state(client, "failed")["run"]["error"]
+        self.assertEqual(error["code"], "MISSING_RESULT")
+        self.assertEqual(error["step_path"], "/steps/0/outputs/distance")
+
+        step = container({"op": "motor.set_speed", "motor": 0, "speed": {"var": "speed"}})
+        client.post("/api/runs", json=hub_program(step))
+        error = self.await_state(client, "failed")["run"]["error"]
+        self.assertEqual(error["code"], "UNDEFINED_VARIABLE")
+        self.assertEqual(error["robot_step_path"], "/tasks/0/steps/0/speed")
+
+
+class SimulatorTests(unittest.TestCase):
+    def test_parallel_waits_join_and_duplicate_start_does_not_restart(self):
+        now = 0
+        pico = SimulatedPico(clock=lambda: now)
+
+        def send(op, **fields):
+            line = encode_line({"version": 1, "request_id": op, "execution_id": 1, "op": op, **fields})
+            return decode_line(pico.exchange(line, 1)[0])["state"]
+
+        def wait(ms):
+            return {"op": "wait", "duration_ms": ms}
+
+        program = container({
+            "op": "parallel", "branches": [{"steps": [wait(20)]}, {"steps": [wait(30)]}],
+        }, wait(10))["program"]
+        self.assertEqual(send("upload", program=program), "ready")
+        self.assertEqual(send("start"), "running")
+        now = 35_000_000
+        self.assertEqual(send("start"), "running")
+        now = 40_000_000
+        self.assertEqual(send("status"), "completed")
+        self.assertEqual(send("upload", program=program), "completed")
+
+
+if __name__ == "__main__":
+    unittest.main()
