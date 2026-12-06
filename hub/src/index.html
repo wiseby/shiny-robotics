@@ -1,15 +1,17 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Blockly Sample App</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shiny Robotics</title>
   </head>
   <body>
     <div id="pageContainer">
-      <div id="outputPane">
-        <pre id="generatedCode"><code></code></pre>
-        <div id="output"></div>
-      </div>
+      <section id="outputPane" aria-labelledby="program-heading">
+        <h1 id="program-heading">Program JSON</h1>
+        <div id="program-errors" role="status"></div>
+        <pre id="program-output"></pre>
+      </section>
       <div id="blocklyDiv"></div>
     </div>
   </body>

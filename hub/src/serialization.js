@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as Blockly from 'blockly/core';
+import * as Blockly from 'blockly';
 
-const storageKey = 'mainWorkspace';
+const storageKey = 'shinyRoboticsWorkspace';
 
 /**
  * Saves the state of the workspace to browser's local storage.
@@ -27,6 +27,9 @@ export const load = function (workspace) {
 
   // Don't emit events during loading.
   Blockly.Events.disable();
-  Blockly.serialization.workspaces.load(JSON.parse(data), workspace, false);
-  Blockly.Events.enable();
+  try {
+    Blockly.serialization.workspaces.load(JSON.parse(data), workspace, {recordUndo: false});
+  } finally {
+    Blockly.Events.enable();
+  }
 };

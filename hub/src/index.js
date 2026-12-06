@@ -5,35 +5,52 @@
  */
 
 import * as Blockly from 'blockly';
-import { save, load } from './serialization';
-import { toolbox } from './toolbox';
+import {blocks as controlBlocks} from './blocks/control.js';
+import {blocks as motorBlocks} from './blocks/motors.js';
+import {blocks as taskBlocks} from './blocks/tasks.js';
+import {blocks as timingBlocks} from './blocks/timing.js';
+import {workspaceToProgram} from './generators/program-json.js';
+import {save, load} from './serialization.js';
+import {toolbox} from './toolbox.js';
+import {validateProgram} from './validation/program.js';
+import {validateWorkspace} from './validation/workspace.js';
 import './index.css';
 
-// Set up UI elements and inject Blockly
-const blocklyDiv = document.getElementById('blocklyDiv');
-const ws = Blockly.inject(blocklyDiv, {toolbox});
+Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks});
 
-// Load the initial state from storage and run the code.
-load(ws);
+const workspace = Blockly.inject(document.getElementById('blocklyDiv'), {toolbox});
+const output = document.getElementById('program-output');
+const feedback = document.getElementById('program-errors');
 
-// Every time the workspace changes state, save the changes to storage.
-ws.addChangeListener((e) => {
-  // UI events are things like scrolling, zooming, etc.
-  // No need to save after one of these.
-  if (e.isUiEvent) return;
-  save(ws);
+load(workspace);
+updatePreview();
+
+workspace.addChangeListener((event) => {
+  const finishedDragging = event.type === Blockly.Events.BLOCK_DRAG && !event.isStart;
+  if (workspace.isDragging() || (event.isUiEvent && !finishedDragging)) return;
+  save(workspace);
+  updatePreview();
 });
 
-// Whenever the workspace changes meaningfully, run the code again.
-ws.addChangeListener((e) => {
-  // Don't run the code when the workspace finishes loading; we're
-  // already running it once when the application starts.
-  // Don't run the code during drags; we might have invalid state.
-  if (
-    e.isUiEvent ||
-    e.type == Blockly.Events.FINISHED_LOADING ||
-    ws.isDragging()
-  ) {
+function updatePreview() {
+  const workspaceResult = validateWorkspace(workspace);
+  if (!workspaceResult.valid) {
+    showErrors(workspaceResult.errors);
     return;
   }
-});
+
+  const program = workspaceToProgram(workspace);
+  const programResult = validateProgram(program);
+  if (!programResult.valid) {
+    showErrors(programResult.errors);
+    return;
+  }
+
+  feedback.textContent = '';
+  output.textContent = JSON.stringify(program, null, 2);
+}
+
+function showErrors(errors) {
+  output.textContent = '';
+  feedback.textContent = errors.map(({path, message}) => path ? `${path}: ${message}` : message).join('\n');
+}
