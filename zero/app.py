@@ -2,7 +2,7 @@
 
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -40,15 +40,25 @@ def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
 
     @asynccontextmanager
     async def lifespan(app):
-        transport = transport_factory() if transport_factory else SimulatedPico(motor_ids)
-        service = RunService(transport, motor_ids, request_timeout=request_timeout,
-                             retries=retries, poll_interval=poll_interval)
-        app.state.runs = service
-        service.start()
-        try:
-            yield
-        finally:
-            await run_in_threadpool(service.close)
+        with ExitStack() as stack:
+            device = os.environ.get("SHINY_ROBOTICS_SERIAL_DEVICE")
+            if transport_factory is not None:
+                transport = transport_factory()
+            elif device:
+                from .serial_transport import SerialPico
+
+                transport = SerialPico(device)
+                stack.callback(transport.close)
+            else:
+                transport = SimulatedPico(motor_ids)
+            service = RunService(transport, motor_ids, request_timeout=request_timeout,
+                                 retries=retries, poll_interval=poll_interval)
+            app.state.runs = service
+            service.start()
+            try:
+                yield
+            finally:
+                await run_in_threadpool(service.close)
 
     app = FastAPI(title="Shiny Robotics Zero", version="1", lifespan=lifespan)
 

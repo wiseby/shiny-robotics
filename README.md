@@ -20,17 +20,17 @@ Shiny Robotics is an educational robotics platform for children to assemble simp
 
 The browser submits the complete hub program to the Zero and polls it for run status. A run continues if the browser disconnects. The Zero executes hub steps sequentially, including variables, conditions, loops, and waits. At each inline robot container, it resolves inputs, uploads a concrete robot program, starts it separately, and waits for the outcome before advancing.
 
-## FastAPI simulator
+## Full-chain development
 
-Run the Blockly web server and submit Hub Program JSON to a simulated Pico. [Setup and API examples](zero/README.md).
+Start Blockly and FastAPI with either the Pico simulator or a physical Pico connected through a selectable serial device. [Development launcher and API examples](zero/README.md).
 
 ## Development status
 
 The first integration milestone uses a Pico simulator. The simulator is a development component that implements the Pico's JSON Lines interface. It lets us exercise upload, start, status, and cancellation without connecting motors.
 
-The [Blockly starter](blockly-app/README.md) is available on main. The Zero service and simulator, Blockly Hub v1 interface, and Pico firmware are developed on separate branches. For setup, API examples, and instructions for serving a built Blockly Hub v1 editor, see the [Zero service README](https://github.com/wiseby/shiny-robotics/blob/4994fc4b88c12a82d61367d0159f3c55e84ebd73/zero/README.md).
+The [Blockly starter](blockly-app/README.md) is available on main. The Zero service and simulator, Blockly Hub v1 interface, and Pico firmware are developed on separate branches.
 
-Physical deployment work includes USB serial/UART integration, nRF24L01+ radio framing, sensor and named result support, motor behavior at container boundaries, and a Pico-local watchdog. The firmware development workflow uses MicroPython and `mpremote` over USB serial.
+Physical deployment work includes nRF24L01+ radio framing, sensor and named result support, motor behavior at container boundaries, and a Pico-local watchdog. The firmware development workflow uses MicroPython and `mpremote` over USB serial.
 
 ## Specifications
 

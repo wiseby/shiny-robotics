@@ -2,7 +2,7 @@
 
 **Status** — Approved v1 contract for the simulator milestone
 
-The first target is Blockly → FastAPI on the Zero → simulated Pico. One server process runs one dedicated interpreter thread. The thread owns the active run and the Pico connection. See the [architecture](architecture.md), [hub program specification](hub-program-format-v1.md), and [robot program specification](program-format-v1.md).
+Blockly talks to FastAPI on the Zero, which can use a simulated Pico or connect to a physical Pico over UART. One server process runs one dedicated interpreter thread. The thread owns the active run and the Pico connection. See the [Zero setup](../zero/README.md), [architecture](architecture.md), [hub program specification](hub-program-format-v1.md), and [robot program specification](program-format-v1.md).
 
 ## Browser to Zero
 
@@ -55,7 +55,7 @@ A runtime failure leads to `failed` after best-effort cleanup. A Stop accepted b
 
 The Run drawer fetches current status on opening or reconnecting and polls about once per second while open. Browser polls read the Zero's snapshot without causing Pico requests. Display browser connection independently from Pico link status, label stale snapshots on browser disconnect, and show **Stopping…** while cancellation is pending. The server retains the latest 100 events for the run, with increasing `seq` values starting at 1. The drawer displays them keyed by run ID and sequence, keeping the terminal error visible. Event kinds are `accepted`, `container_started`, `container_finished`, `stop_requested`, `completed`, `cancelled`, and `failed`. Events are recorded on the Zero so short transitions can still appear after a poll. Block highlighting can follow when the generator supports mapping paths to blocks.
 
-## Zero to simulated Pico
+## Zero to Pico
 
 Use UTF-8 JSON Lines, one JSON object per line terminated with LF. Accept CRLF on input. Request and response messages contain integer `version: 1`, a non-empty string `request_id`, and a positive integer `execution_id`. The Zero sends one logical request at a time and assigns increasing execution IDs for its connection to the simulator. Retransmitting the same logical request reuses its request ID and payload. The simulator echoes both IDs in every response. The Zero ignores late responses for other requests.
 
@@ -135,4 +135,4 @@ On completion, the Zero validates any required bindings, records `container_fini
 
 ## Deferred hardware work
 
-Physical Pico firmware and serial deployment follow the simulation milestone. nRF24L01+ framing, physical reconnect and restart behavior, sensor operations and named result production, motor state at container boundaries, and a Pico-local communication-loss watchdog need separate decisions before physical deployment.
+nRF24L01+ framing, automatic reconnect and restart behavior, sensor operations and named result production, motor state at container boundaries, and a Pico-local communication-loss watchdog remain open.
