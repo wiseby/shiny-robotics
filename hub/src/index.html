@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shiny Robotics</title>
+  </head>
+  <body>
+    <header class="toolbar">
+      <h1>Shiny Robotics</h1>
+      <label for="program-id">Program ID</label>
+      <input id="program-id" value="my-first-program" />
+      <span id="storage-status" role="status"></span>
+    </header>
+    <main id="pageContainer">
+      <div id="blocklyDiv" aria-label="Blockly workspace"></div>
+      <aside id="outputPane">
+        <details id="run-drawer">
+          <summary>Run</summary>
+          <div class="run-actions">
+            <button type="button" id="run-program" disabled>Run program</button>
+            <button type="button" id="stop-program" disabled>Stop</button>
+          </div>
+          <dl>
+            <dt>Zero connection</dt><dd id="zero-connection"></dd>
+            <dt>Pico link</dt><dd id="pico-link"></dd>
+            <dt>Run state</dt><dd id="run-state" role="status"></dd>
+            <dt>Robot execution</dt><dd id="robot-execution"></dd>
+          </dl>
+          <p id="run-position"></p>
+          <p id="run-notice" role="status"></p>
+          <p id="run-failure" role="alert"></p>
+          <ol id="run-events" aria-label="Run events"></ol>
+        </details>
+        <section aria-labelledby="program-heading">
+          <h2 id="program-heading">Hub Program JSON</h2>
+          <div id="program-errors" role="status"></div>
+          <pre id="program-output"></pre>
+        </section>
+      </aside>
+    </main>
+  </body>
+</html>

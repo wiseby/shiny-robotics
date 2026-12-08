@@ -1,0 +1,20 @@
+# Shiny Robotics Blockly Hub v1
+
+Build robot programs visually and inspect the generated [Hub Program JSON v1](../docs/hub-program-format-v1.md) beside the workspace.
+
+```sh
+npm ci
+npm start
+npm test
+npm run build
+```
+
+Connect Hub blocks in a single sequence. Add an **Execute on robot** block wherever the hub should run a robot program. Connect one or more **Task** blocks inside it, then add motor, wait and parallel instructions to each task. Tasks in the same container retain the robot format's cooperative concurrency.
+
+Use **Values** blocks in hub steps and in robot instructions with value inputs. For example, set a hub variable and connect a reference to it as the speed in a robot container. The Zero resolves the reference when the container runs. The editor saves the workspace and program ID in browser storage and wraps tasks from the previous editor in a single robot container on first load.
+
+Open **Run** to submit a valid program, stop the active run or inspect the latest status and events. The production files in `dist/` use the [Zero API](../docs/communication-protocol-v1.md#browser-to-zero) on the same origin. To run the development server against a separate Zero API, set its URL before starting webpack.
+
+```sh
+SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
+```
