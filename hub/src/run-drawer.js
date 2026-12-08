@@ -158,6 +158,7 @@ export function setupRunDrawer() {
   });
 
   render();
+  refresh();
   return (nextProgram) => {
     program = nextProgram;
     render();

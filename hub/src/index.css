@@ -25,33 +25,45 @@ h1, h2 {
 
 .toolbar input {
   font: inherit;
+  box-sizing: border-box;
   max-width: 100%;
 }
 
 #pageContainer {
-  display: flex;
+  display: grid;
+  grid-template-areas:
+    "workspace sidebar"
+    "messages sidebar";
+  grid-template-columns: minmax(0, 1fr) min(24rem, 38vw);
+  grid-template-rows: minmax(0, 1fr) auto;
   flex: 1;
   min-height: 0;
 }
 
-#blocklyDiv {
-  flex: 1;
-  min-width: 0;
+.workspace-panel {
+  grid-area: workspace;
+  position: relative;
 }
 
-#outputPane {
-  flex: 0 0 min(24rem, 38vw);
-  box-sizing: border-box;
+#blocklyDiv {
+  position: absolute;
+  inset: 0;
+}
+
+.workspace-sidebar {
+  grid-area: sidebar;
+  min-width: 0;
   overflow: auto;
-  padding: 1rem;
   border-inline-start: 1px solid #cad7dc;
+}
+
+.panel {
+  padding: 0.75rem 1rem;
   overflow-wrap: anywhere;
 }
 
 #run-drawer {
   border-bottom: 1px solid #cad7dc;
-  margin-bottom: 1rem;
-  padding-bottom: 0.75rem;
 }
 
 summary {
@@ -61,6 +73,7 @@ summary {
 
 .run-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.75rem;
 }
@@ -72,7 +85,7 @@ button {
 
 dl {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.25rem 0.75rem;
 }
 
@@ -80,8 +93,14 @@ dd {
   margin: 0;
 }
 
+.messages-panel {
+  grid-area: messages;
+  border-top: 1px solid #cad7dc;
+}
+
 #run-events {
-  max-height: 12rem;
+  max-height: min(8rem, 22dvh);
+  margin: 0.5rem 0 0;
   overflow: auto;
   padding-inline-start: 2rem;
 }
@@ -104,12 +123,14 @@ dd {
 
 @media (max-width: 650px) {
   #pageContainer {
-    flex-direction: column;
+    grid-template-areas: "workspace" "sidebar" "messages";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(16rem, 1fr) auto auto;
+    overflow: auto;
   }
 
-  #outputPane {
-    flex: 0 1 auto;
-    max-height: 45%;
+  .workspace-sidebar {
+    overflow: visible;
     border-inline-start: 0;
     border-top: 1px solid #cad7dc;
   }
