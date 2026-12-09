@@ -60,6 +60,24 @@ h1, h2 {
   font: inherit;
 }
 
+#focus-mode {
+  margin-inline-start: auto;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #aebfc6;
+  border-radius: 0.25rem;
+}
+
+#focus-mode[aria-pressed="true"] {
+  color: #173642;
+  background: #e8f0f3;
+}
+
+#view-focus-mode {
+  margin-top: 0.5rem;
+  width: 100%;
+}
+
 #pageContainer {
   display: grid;
   grid-template-areas:

@@ -8,7 +8,7 @@
   <body>
     <header class="toolbar">
       <h1>Shiny Robotics</h1>
-      <details class="view-menu">
+      <details class="view-menu" id="view-menu">
         <summary>View</summary>
         <div class="view-options">
           <label for="workspace-preset">Workspace preset</label>
@@ -23,11 +23,14 @@
             <label><input type="checkbox" aria-controls="messages-panel" autocomplete="off" /> Messages</label>
             <label><input type="checkbox" aria-controls="generated-panel" autocomplete="off" /> Generated program</label>
           </div>
+          <button type="button" id="view-focus-mode" aria-pressed="false">Focus mode</button>
         </div>
       </details>
       <label for="program-id">Program ID</label>
       <input id="program-id" value="my-first-program" />
       <span id="storage-status" role="status"></span>
+      <button type="button" id="focus-mode" aria-pressed="false"
+              aria-keyshortcuts="Control+Shift+F" title="Toggle focus mode (Ctrl+Shift+F)">Focus mode</button>
     </header>
     <main id="pageContainer">
       <section class="workspace-panel" aria-label="Blockly workspace">
