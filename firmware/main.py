@@ -11,6 +11,7 @@ from robot_runtime import Pico
 
 UART_BAUD = 115200
 PWM_HZ = 1000
+COMMUNICATION_TIMEOUT_MS = 1000
 
 
 def motor_pwm(gpio):
@@ -23,7 +24,7 @@ def motor_pwm(gpio):
 def run():
     (uart_id, tx, rx), motor_pins = load_pin_config()
     motors = {}
-    pico = Pico(motors, time)
+    pico = Pico(motors, time, watchdog_ms=COMMUNICATION_TIMEOUT_MS)
     try:
         uart = UART(uart_id, baudrate=UART_BAUD, tx=Pin(tx), rx=Pin(rx),
                     rxbuf=2048, txbuf=2048, timeout=0, timeout_char=0)
@@ -34,6 +35,7 @@ def run():
         reply = None
         offset = 0
         while True:
+            pico.check_watchdog()
             if pending is None:
                 available = uart.any()
                 if available:

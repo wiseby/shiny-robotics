@@ -29,10 +29,12 @@ class RunTests(unittest.TestCase):
     def test_run_owns_program_snapshot(self):
         service = RunService(SimulatedPico())
         program = {**hub_program(), "steps": [{"op": "wait", "duration_ms": 10}]}
+        service.heartbeat()
         first_id = service.submit(program)["run"]["run_id"]
         program["steps"][0]["duration_ms"] = 20
         self.assertEqual(service.run.program["steps"][0]["duration_ms"], 10)
         second_service = RunService(SimulatedPico())
+        second_service.heartbeat()
         self.assertNotEqual(second_service.submit(program)["run"]["run_id"], first_id)
 
     def test_ignores_reply_for_another_run(self):
@@ -96,11 +98,39 @@ class RunTests(unittest.TestCase):
             time.sleep(0.005)
         self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "IDLE")
 
+    def test_heartbeat_loss_during_hub_wait_requires_reset(self):
+        pico = SimulatedPico(watchdog_ms=60)
+        disconnected = Event()
+
+        class DropLink:
+            def exchange(self, line, timeout):
+                if disconnected.is_set():
+                    raise TimeoutError
+                return pico.exchange(line, timeout)
+
+        with TestClient(create_app(
+            transport_factory=DropLink, heartbeat_interval=0.01, communication_timeout=0.06,
+        )) as client:
+            program = hub_program({"op": "wait", "duration_ms": 100_000})
+            self.assertEqual(client.post("/api/runs", json=program).status_code, 202)
+            self.await_state(client, "waiting")
+            disconnected.set()
+            snapshot = self.await_state(client, "failed")
+            self.assertFalse(snapshot["robot_connected"])
+            self.assertEqual(snapshot["run"]["error"]["code"], "COMM_TIMEOUT")
+            disconnected.clear()
+            deadline = time.monotonic() + 2
+            while not client.get("/api/runs/current").json()["robot_connected"] and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "FAULT")
+            self.assertEqual(client.post("/api/runs", json=program).status_code, 409)
+            self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+
     def test_api_errors_and_stop(self):
         client = self.client()
         self.assertEqual(client.get("/api/runs/current").json(), {
-            "execution_state": "IDLE", "pico_link": "unknown", "run": None,
-            "safety_latch": None, "control_pending": False, "control_error": None,
+            "execution_state": "IDLE", "pico_link": "ok", "run": None,
+            "safety_latch": None, "control_pending": False, "control_error": None, "robot_connected": True,
         })
         self.assertEqual(client.post("/api/runs", content="{}").status_code, 415)
         self.assertEqual(client.post("/api/runs", content="{", headers={"Content-Type": "application/json"}).status_code, 400)
@@ -139,7 +169,8 @@ class RunTests(unittest.TestCase):
                     def exchange(self, line, timeout):
                         request = decode_line(line)
                         execution_id, op = request["execution_id"], request["op"]
-                        requests.append((execution_id, op, request.get("program")))
+                        if op != "heartbeat":
+                            requests.append((execution_id, op, request.get("program")))
                         if execution_id == 1 and op == "start" and len(requests) == 2:
                             if delivered:
                                 pico.exchange(line, timeout)
@@ -170,7 +201,8 @@ class RunTests(unittest.TestCase):
         class PauseUpload:
             def exchange(self, line, timeout):
                 op = decode_line(line)["op"]
-                operations.append(op)
+                if op != "heartbeat":
+                    operations.append(op)
                 response = pico.exchange(line, timeout)
                 if op == "upload":
                     uploaded.set()
@@ -197,7 +229,8 @@ class RunTests(unittest.TestCase):
         class Disconnect:
             def exchange(self, line, timeout):
                 request = decode_line(line)
-                requests.append((request["op"], request["request_id"]))
+                if request["op"] != "heartbeat":
+                    requests.append((request["op"], request["request_id"]))
                 if request["op"] in ("status", "shutdown"):
                     raise TimeoutError
                 return pico.exchange(line, timeout)

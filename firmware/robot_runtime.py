@@ -26,12 +26,14 @@ class Context:
 
 
 class Pico:
-    def __init__(self, motors, clock):
+    def __init__(self, motors, clock, *, watchdog_ms=None):
         self.motors = motors
         self.clock = clock
         self.execution_id = 0
         self.run_id = None
         self.safety_latch = None
+        self.watchdog_ms = watchdog_ms
+        self.last_heartbeat = self.clock.ticks_ms()
         self.program = None
         self.state = None
         self.error = None
@@ -76,6 +78,9 @@ class Pico:
         op = request.get("op")
         version = request.get("version")
         if execution_id == 0 and type(version) is int and version == 1:
+            if op == "heartbeat":
+                self.last_heartbeat = self.clock.ticks_ms()
+                return
             if op in ("shutdown", "estop", "reset"):
                 self.control(op)
                 return
@@ -152,7 +157,23 @@ class Pico:
             self.motors[step["motor"]].command(step)
         self.queue.append(context)
 
+    def heartbeat_expired(self):
+        return self.watchdog_ms is not None and (
+            self.clock.ticks_diff(self.clock.ticks_ms(), self.last_heartbeat) >= self.watchdog_ms
+        )
+
+    def check_watchdog(self):
+        if self.safety_latch or not self.heartbeat_expired():
+            return
+        self.safety_latch = "COMM_TIMEOUT"
+        try:
+            self.control("shutdown")
+        except ProtocolError:
+            pass  # The latch still inhibits commands. A reset must retry shutdown.
+
     def control(self, op):
+        if op == "reset" and self.heartbeat_expired():
+            raise ProtocolError("RESET_FAILED", "A recent heartbeat is required")
         if op == "estop":
             self.safety_latch = "ESTOP_ACTIVE"
         if self.state in ("ready", "running", None):
@@ -163,6 +184,7 @@ class Pico:
             self.safety_latch = None
 
     def advance(self):
+        self.check_watchdog()
         if self.state != "running":
             return
         context = self.queue.popleft()

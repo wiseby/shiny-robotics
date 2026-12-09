@@ -81,12 +81,14 @@ def execute_steps(steps, now, motors):
 class SimulatedPico:
     """One paired session. Only the interpreter thread calls exchange."""
 
-    def __init__(self, motor_ids=(0, 1), clock=time.monotonic_ns):
+    def __init__(self, motor_ids=(0, 1), clock=time.monotonic_ns, *, watchdog_ms=1000):
         self.motors = {motor_id: Motor() for motor_id in motor_ids}
         self.clock = clock
         self.execution_id = 0
         self.run_id = None
         self.safety_latch = None
+        self.watchdog_ms = watchdog_ms
+        self.last_heartbeat = self.clock()
         self.program = None
         self.state = None
         self.context = None
@@ -107,6 +109,7 @@ class SimulatedPico:
         response = {"version": 1, "request_id": request_id, "execution_id": execution_id}
         if isinstance(request.get("run_id"), str):
             response["run_id"] = request["run_id"]
+        self.check_watchdog()
         try:
             self.handle(request)
         except ProgramError as exc:
@@ -115,10 +118,11 @@ class SimulatedPico:
                 "code": detail["code"], "message": detail["message"], "step_path": detail["step_path"],
             })
         else:
-            response.update(ok=True, state=self.state, error=None,
-                            results={} if self.state == "completed" else None)
+            response.update(ok=True, state="cancelled" if execution_id == 0 else self.state, error=None,
+                            results={} if execution_id != 0 and self.state == "completed" else None)
         if execution_id == 0:
             response["safety_latch"] = self.safety_latch
+            response["retained_execution_id"] = self.execution_id
         return (encode_line(response),)
 
     def handle(self, request):
@@ -126,6 +130,9 @@ class SimulatedPico:
         op = request.get("op")
         version = request.get("version")
         if execution_id == 0 and type(version) is int and version == 1:
+            if op == "heartbeat":
+                self.last_heartbeat = self.clock()
+                return
             if op in ("shutdown", "estop", "reset"):
                 self.control(op)
                 return
@@ -171,7 +178,20 @@ class SimulatedPico:
             if clear_speed:
                 motor.speed = 0
 
+    def heartbeat_expired(self):
+        return self.watchdog_ms is not None and (
+            (self.clock() - self.last_heartbeat) // 1_000_000 >= self.watchdog_ms
+        )
+
+    def check_watchdog(self):
+        if self.safety_latch or not self.heartbeat_expired():
+            return
+        self.safety_latch = "COMM_TIMEOUT"
+        self.control("shutdown")
+
     def control(self, op):
+        if op == "reset" and self.heartbeat_expired():
+            raise ProgramError("RESET_FAILED", "A recent heartbeat is required")
         if op == "estop":
             self.safety_latch = "ESTOP_ACTIVE"
         if self.state in ("ready", "running", None):
@@ -182,6 +202,7 @@ class SimulatedPico:
             self.safety_latch = None
 
     def advance(self):
+        self.check_watchdog()
         if self.state != "running":
             return
         now = self.clock()

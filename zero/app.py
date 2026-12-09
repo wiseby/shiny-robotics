@@ -35,7 +35,16 @@ def default_dist():
 
 
 def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
-               request_timeout=1.0, retries=1, poll_interval=0.25):
+               request_timeout=1.0, retries=1, poll_interval=0.25,
+               heartbeat_interval=None, communication_timeout=None):
+    heartbeat_interval = (
+        heartbeat_interval if heartbeat_interval is not None
+        else float(os.environ.get("SHINY_ROBOTICS_HEARTBEAT_MS", "250")) / 1000
+    )
+    communication_timeout = (
+        communication_timeout if communication_timeout is not None
+        else float(os.environ.get("SHINY_ROBOTICS_COMMUNICATION_TIMEOUT_MS", "1000")) / 1000
+    )
     motor_ids = tuple(motor_ids)
     dist = Path(dist_dir) if dist_dir is not None else default_dist()
 
@@ -51,10 +60,12 @@ def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
                 transport = SerialPico(device)
                 stack.callback(transport.close)
             else:
-                transport = SimulatedPico(motor_ids)
+                transport = SimulatedPico(motor_ids, watchdog_ms=communication_timeout * 1000)
             service = RunService(transport, motor_ids, request_timeout=request_timeout,
-                                 retries=retries, poll_interval=poll_interval)
+                                 retries=retries, poll_interval=poll_interval,
+                                 heartbeat_interval=heartbeat_interval, communication_timeout=communication_timeout)
             app.state.runs = service
+            await run_in_threadpool(service.heartbeat)
             service.start()
             try:
                 yield

@@ -56,10 +56,8 @@ cancellation for tagged containers.
 
 Deploy the updated firmware with the hub. The firmware accepts untagged v1
 commands for untagged containers, while the updated hub requires tagged replies.
-The existing Pico execution sequence still resets at hub startup. If the Pico
-retains an invocation across a hub restart, the Pico must be restarted before
-reusing its sequence. The run UUID prevents a reused sequence number from
-authorizing commands against that retained invocation.
+M3.5 synchronizes the hub's container sequence with the Pico's retained
+execution ID on heartbeat, including after a hub restart.
 
 ### Acceptance checks
 
@@ -84,9 +82,19 @@ interpreter worker prioritizes the Pico E-stop request over further program
 commands. The Pico clears outputs and blocks upload and Start until Reset.
 Reset requires a verified link and a successful Pico acknowledgment.
 
-## Remaining implementation
+## M3.5 — Communication watchdog
 
-M3.5 adds heartbeat supervision. M3.6 and M3.7 add the
+The worker sends heartbeats during idle time, interpreter waits, loops, and
+UART execution. The Pico checks its watchdog independently of its command
+queue. Communication loss latches a fault and shuts down outputs. Upon
+reconnection, Reset requires a recent heartbeat and a successful Pico
+shutdown acknowledgment. The default heartbeat and timeout are 250 ms and
+1,000 ms. Configure the hub with `SHINY_ROBOTICS_HEARTBEAT_MS` and
+`SHINY_ROBOTICS_COMMUNICATION_TIMEOUT_MS`. Configure the physical Pico timeout
+with `COMMUNICATION_TIMEOUT_MS` in its firmware entry point.
+
+## Remaining implementation
+ M3.6 and M3.7 add the
 localized controls, diagnostics, and browser status synchronization. M3.8
 verifies the complete lifecycle, including communication loss and recovery,
 in simulation and on physical hardware.

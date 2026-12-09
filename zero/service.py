@@ -62,12 +62,20 @@ class Run:
 
 
 class RunService:
-    def __init__(self, transport, motor_ids=(0, 1), *, request_timeout=1.0, retries=1, poll_interval=0.25):
+    def __init__(self, transport, motor_ids=(0, 1), *, request_timeout=1.0, retries=1, poll_interval=0.25,
+                 heartbeat_interval=0.25, communication_timeout=1.0):
         self.transport = transport
         self.motor_ids = frozenset(motor_ids)
         self.request_timeout = request_timeout
         self.retries = retries
         self.poll_interval = poll_interval
+        if not 0 < heartbeat_interval < communication_timeout:
+            raise ValueError("Heartbeat interval must be positive and below the communication timeout")
+        self.heartbeat_interval = heartbeat_interval
+        self.communication_timeout = communication_timeout
+        self.next_heartbeat = 0
+        self.last_heartbeat = None
+        self.supervision_started = time.monotonic()
         self.condition = Condition()
         self.run = None
         self.execution_state = "IDLE"
@@ -98,9 +106,45 @@ class RunService:
                 "execution_state": self.execution_state, "pico_link": self.pico_link,
                 "run": self.run.snapshot() if self.run else None,
                 "safety_latch": self.safety_latch,
+                "robot_connected": self.robot_connected(),
                 "control_pending": self.control_operation is not None,
                 "control_error": deepcopy(self.control_error),
             }
+
+    def robot_connected(self):
+        return (
+            self.pico_link == "ok" and self.last_heartbeat is not None
+            and time.monotonic() - self.last_heartbeat < self.communication_timeout
+        )
+
+    def heartbeat(self, run=None):
+        now = time.monotonic()
+        if now < self.next_heartbeat:
+            return
+        self.next_heartbeat = now + self.heartbeat_interval
+        fault = None
+        try:
+            response = self.request(None, "heartbeat", cleanup=True, system=True)
+        except ProgramError:
+            with self.condition:
+                if time.monotonic() - (self.last_heartbeat or self.supervision_started) >= self.communication_timeout:
+                    fault = "COMM_TIMEOUT"
+        else:
+            with self.condition:
+                self.last_heartbeat = time.monotonic()
+                self.execution_id = max(self.execution_id, response["retained_execution_id"])
+                fault = self.safety_latch
+                if self.execution_state == "ESTOP" and self.safety_latch != "ESTOP_ACTIVE":
+                    self.control_operation = "estop"
+        if not fault:
+            return
+        error = ProgramError(fault, "Robot safety recovery requires explicit reset")
+        if run is not None:
+            raise error
+        with self.condition:
+            if self.execution_state in ("IDLE", "COMPLETED"):
+                self.transition("FAULT")
+                self.control_error = error.detail
 
     def transition(self, state):
         # Callers hold the condition so lifecycle and run snapshots agree.
@@ -119,6 +163,8 @@ class RunService:
                     "ESTOP_ACTIVE" if self.execution_state == "ESTOP" else "RESET_REQUIRED",
                     "Reset is required before starting another run",
                 )
+            if not self.robot_connected() or self.safety_latch is not None:
+                raise ProgramError("ROBOT_UNAVAILABLE", "Robot connection and safety state are not verified")
             self.run = Run(program)
             self.transition("PREPARING")
             self.run.record("accepted", "Program accepted")
@@ -151,7 +197,7 @@ class RunService:
         with self.condition:
             if self.execution_state not in ("FAULT", "ESTOP") or self.control_operation:
                 raise ProgramError("RESET_FAILED", "Reset is unavailable in the current state")
-            if self.pico_link != "ok":
+            if not self.robot_connected():
                 raise ProgramError("ROBOT_UNAVAILABLE", "Robot connection is not verified")
             self.control_operation = "reset"
             self.control_error = None
@@ -188,16 +234,20 @@ class RunService:
             with self.condition:
                 self.condition.wait_for(
                     lambda: self.closing or self.control_operation
-                    or self.execution_state in ACTIVE_EXECUTION_STATES
+                    or self.execution_state in ACTIVE_EXECUTION_STATES,
+                    timeout=max(0, self.next_heartbeat - time.monotonic()),
                 )
                 operation = self.control_operation
+                active = self.execution_state in ACTIVE_EXECUTION_STATES
                 run = self.run
-                if not operation and self.closing and self.execution_state not in ACTIVE_EXECUTION_STATES:
+                if not operation and self.closing and not active:
                     return
             if operation:
                 self.perform_control(operation)
-            else:
+            elif active:
                 self.execute(run)
+            else:
+                self.heartbeat()
 
     def update(self, run, state, *, path=None):
         with self.condition:
@@ -257,6 +307,7 @@ class RunService:
     def steps(self, run, steps, variables, path):
         for index, step in enumerate(steps):
             location = pointer(path, index)
+            self.heartbeat(run)
             self.update(run, "running", path=location)
             op = step["op"]
             if op == "set_variable":
@@ -280,7 +331,8 @@ class RunService:
     def wait_ms(self, run, duration):
         deadline = time.monotonic_ns() + duration * 1_000_000
         while (remaining := deadline - time.monotonic_ns()) > 0:
-            run.stop.wait(min(remaining, 1_000_000_000) / 1_000_000_000)
+            self.heartbeat(run)
+            run.stop.wait(min(remaining / 1_000_000_000, self.heartbeat_interval))
             self.check_stop(run)
 
     def loop(self, run, step, variables, path):
@@ -290,6 +342,7 @@ class RunService:
             count = nonnegative_integer(evaluate(step["count"], variables, count_path), count_path)
         condition_path = f"{path}/condition"
         while count != 0:
+            self.heartbeat(run)
             self.update(run, "running", path=path)
             if count is None:
                 if not boolean(evaluate(step["condition"], variables, condition_path), condition_path):
@@ -314,7 +367,7 @@ class RunService:
             raise ProgramError("PROTOCOL_ERROR", "Upload did not return ready", path)
         response = self.start_robot(run)
         while response["state"] == "running":
-            run.stop.wait(self.poll_interval)
+            run.stop.wait(min(self.poll_interval, self.heartbeat_interval))
             response = self.request(run, "status")
         if response["state"] == "failed":
             failure = response["error"]
@@ -375,16 +428,18 @@ class RunService:
             "version": 1, "request_id": request_id, "execution_id": execution_id,
             **({"run_id": run_id} if run_id else {}), "op": op, **fields,
         })
-        attempts = 1 if op == "start" else self.retries + 1
+        attempts = 1 if op in ("start", "heartbeat") else self.retries + 1
         for _ in range(attempts):
             if not cleanup:
+                self.check_stop(run)
+                self.heartbeat(run)
                 with self.condition:
                     # This check authorizes the following transmission, including Start.
                     self.check_stop(run)
                     if announce_start:
                         run.record("container_started", "Robot container started")
             try:
-                replies = self.transport.exchange(line, self.request_timeout)
+                replies = self.transport.exchange(line, min(self.request_timeout, self.heartbeat_interval))
                 for reply in replies:
                     response = decode_line(reply)
                     if (response.get("request_id") != request_id
@@ -411,7 +466,12 @@ class RunService:
             and (failure["step_path"] is None or isinstance(failure["step_path"], str))
         )
         if response["execution_id"] == 0:
-            if "safety_latch" not in response or response["safety_latch"] not in (None, "ESTOP_ACTIVE", "COMM_TIMEOUT"):
+            retained_id = response.get("retained_execution_id")
+            if (
+                type(retained_id) is not int or retained_id < 0
+                or "safety_latch" not in response
+                or response["safety_latch"] not in (None, "ESTOP_ACTIVE", "COMM_TIMEOUT")
+            ):
                 self.observe(run, "unreachable", "unknown")
                 raise ProgramError("PROTOCOL_ERROR", "Invalid robot safety status", path)
             with self.condition:
@@ -425,6 +485,11 @@ class RunService:
                     and {"results", "error"} <= response.keys()
                     and (valid_error if state == "failed" else failure is None)
                     and (isinstance(results, dict) if state == "completed" else results is None)):
+                if response["execution_id"] == 0:
+                    with self.condition:
+                        if run and run.robot_execution and run.robot_execution["state"] in ("ready", "running"):
+                            run.robot_execution["state"] = "cancelled"
+                    state = None
                 self.observe(run, "ok", state)
                 return response
 

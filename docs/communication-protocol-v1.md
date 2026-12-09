@@ -155,3 +155,8 @@ M3.4 adds `estop` and `reset` at execution ID zero. System replies include
 Reset clears the latch after successful output shutdown. HTTP clients use
 `POST /api/execution/estop` and `POST /api/execution/reset` and observe
 confirmation through the current run snapshot.
+
+M3.5 adds `heartbeat` at execution ID zero. System replies include
+`retained_execution_id` so the Zero can resume allocation above the Pico's
+retained container ID after a hub restart. The heartbeat is independent of
+any run. The Pico requires a recent heartbeat before clearing a safety latch.
