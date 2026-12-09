@@ -23,6 +23,8 @@ The browser remembers your preset, custom panel visibility, and divider sizes se
 
 **Messages** shows timestamped run events. Filter by System, Debug, or Error, or use **Clear** to empty the local history. The panel retains up to 1,000 events received during the current page session.
 
+**Generated program** shows read-only, formatted JSON with syntax highlighting and line numbers. Fold objects and arrays from the gutter, use **Expand all** or **Collapse all**, or copy the complete JSON with **Copy JSON**. After **Collapse all**, opening a section leaves its nested sections folded.
+
 ```sh
 SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
 ```

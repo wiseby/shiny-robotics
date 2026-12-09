@@ -54,8 +54,14 @@
         </section>
         <section class="panel" id="generated-panel" aria-labelledby="program-heading" hidden>
           <h2 id="program-heading">Generated program</h2>
+          <div class="json-actions" role="group" aria-label="JSON controls">
+            <button type="button" id="copy-program" disabled>Copy JSON</button>
+            <button type="button" id="expand-program" disabled>Expand all</button>
+            <button type="button" id="collapse-program" disabled>Collapse all</button>
+          </div>
+          <p id="copy-status" role="status"></p>
           <div id="program-errors" role="status"></div>
-          <pre id="program-output"></pre>
+          <div id="program-output" hidden></div>
         </section>
       </aside>
       <div class="splitter messages-splitter" role="separator" tabindex="0"

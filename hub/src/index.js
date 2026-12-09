@@ -11,6 +11,7 @@ import {blocks as motorBlocks} from './blocks/motors.js';
 import {blocks as taskBlocks} from './blocks/tasks.js';
 import {blocks as timingBlocks} from './blocks/timing.js';
 import {workspaceToHubProgram} from './generators/hub-json.js';
+import {setupGeneratedProgram} from './generated-program.js';
 import {setupMessagesPanel} from './messages-panel.js';
 import {setupExecutionPanel} from './execution-panel.js';
 import {setupWorkspaceSplitters} from './workspace-splitters.js';
@@ -24,9 +25,9 @@ Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...
 
 const workspace = Blockly.inject(document.getElementById('blocklyDiv'), {toolbox});
 const programId = document.getElementById('program-id');
-const output = document.getElementById('program-output');
 const feedback = document.getElementById('program-errors');
 const storageStatus = document.getElementById('storage-status');
+const showGeneratedProgram = setupGeneratedProgram();
 const setRunProgram = setupExecutionPanel(setupMessagesPanel());
 const workspacePreferences = loadWorkspacePreferences();
 function updateWorkspacePreferences(changes) {
@@ -65,10 +66,10 @@ function updatePreview() {
   try {
     const program = workspaceToHubProgram(workspace, programId.value);
     feedback.textContent = '';
-    output.textContent = JSON.stringify(program, null, 2);
+    showGeneratedProgram(JSON.stringify(program, null, 2));
     setRunProgram(program);
   } catch (error) {
-    output.textContent = '';
+    showGeneratedProgram('');
     feedback.textContent = error.message;
     setRunProgram(null);
   }
