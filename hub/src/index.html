@@ -24,7 +24,9 @@
       <section class="workspace-panel" aria-label="Blockly workspace">
         <div id="blocklyDiv"></div>
       </section>
-      <aside class="workspace-sidebar" aria-label="Program tools">
+      <div class="splitter sidebar-splitter" role="separator" tabindex="0"
+           aria-orientation="vertical" aria-label="Program tools width" aria-controls="workspace-sidebar"></div>
+      <aside class="workspace-sidebar" id="workspace-sidebar" aria-label="Program tools">
         <details class="panel" id="run-drawer" open>
           <summary>Execution</summary>
           <div class="run-actions">
@@ -47,6 +49,8 @@
           <pre id="program-output"></pre>
         </section>
       </aside>
+      <div class="splitter messages-splitter" role="separator" tabindex="0"
+           aria-orientation="horizontal" aria-label="Messages height" aria-controls="messages-panel"></div>
       <section class="panel messages-panel" id="messages-panel" aria-labelledby="messages-heading">
         <h2 id="messages-heading">Messages</h2>
         <ol id="run-events" aria-label="Run events"></ol>

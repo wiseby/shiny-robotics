@@ -56,10 +56,11 @@ h1, h2 {
 #pageContainer {
   display: grid;
   grid-template-areas:
-    "workspace sidebar"
-    "messages sidebar";
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: minmax(0, 1fr) auto;
+    "workspace sidebar-splitter sidebar"
+    "messages-splitter sidebar-splitter sidebar"
+    "messages sidebar-splitter sidebar";
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   flex: 1;
   min-height: 0;
 }
@@ -76,11 +77,58 @@ h1, h2 {
 
 .workspace-sidebar {
   grid-area: sidebar;
-  width: min(24rem, 38vw);
+  width: var(--sidebar-size, min(24rem, 38vw));
   box-sizing: border-box;
-  min-width: 0;
+  min-width: 14rem;
+  max-width: 45vw;
   overflow: auto;
-  border-inline-start: 1px solid #cad7dc;
+}
+
+.splitter {
+  display: grid;
+  place-items: center;
+  background: #e8f0f3;
+  touch-action: none;
+  user-select: none;
+}
+
+.splitter:has(+ [hidden]) {
+  display: none;
+}
+
+.splitter::after {
+  content: "";
+  width: 2rem;
+  height: 2px;
+  background: #576c76;
+}
+
+.splitter:hover,
+.splitter:focus-visible,
+.splitter.dragging {
+  background: #cad7dc;
+}
+
+.splitter:focus-visible {
+  outline: 2px solid #173642;
+  outline-offset: -2px;
+}
+
+.sidebar-splitter {
+  grid-area: sidebar-splitter;
+  width: 12px;
+  cursor: col-resize;
+}
+
+.sidebar-splitter::after {
+  width: 2px;
+  height: 2rem;
+}
+
+.messages-splitter {
+  grid-area: messages-splitter;
+  height: 12px;
+  cursor: row-resize;
 }
 
 .panel {
@@ -121,13 +169,15 @@ dd {
 
 .messages-panel {
   grid-area: messages;
-  border-top: 1px solid #cad7dc;
+  height: var(--messages-size, min(8rem, 24dvh));
+  box-sizing: border-box;
+  min-height: 3.25rem;
+  max-height: 42dvh;
+  overflow: auto;
 }
 
 #run-events {
-  max-height: min(8rem, 22dvh);
   margin: 0.5rem 0 0;
-  overflow: auto;
   padding-inline-start: 2rem;
 }
 
@@ -157,8 +207,19 @@ dd {
 
   .workspace-sidebar {
     width: auto;
+    min-width: 0;
+    max-width: none;
     overflow: visible;
-    border-inline-start: 0;
+    border-top: 1px solid #cad7dc;
+  }
+
+  .splitter {
+    display: none;
+  }
+
+  .messages-panel {
+    height: auto;
+    max-height: none;
     border-top: 1px solid #cad7dc;
   }
 }

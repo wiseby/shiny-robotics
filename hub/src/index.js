@@ -12,6 +12,7 @@ import {blocks as taskBlocks} from './blocks/tasks.js';
 import {blocks as timingBlocks} from './blocks/timing.js';
 import {workspaceToHubProgram} from './generators/hub-json.js';
 import {setupRunDrawer} from './run-drawer.js';
+import {setupWorkspaceSplitters} from './workspace-splitters.js';
 import {save, load} from './serialization.js';
 import {toolbox} from './toolbox.js';
 import {setupWorkspacePanels} from './workspace-panels.js';
@@ -26,6 +27,7 @@ const feedback = document.getElementById('program-errors');
 const storageStatus = document.getElementById('storage-status');
 const setRunProgram = setupRunDrawer();
 setupWorkspacePanels();
+setupWorkspaceSplitters();
 
 try {
   programId.value = load(workspace) ?? programId.value;

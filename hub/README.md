@@ -17,6 +17,8 @@ Use **Execution** to submit a valid program, stop the active run or inspect its 
 
 Use **View** to show or hide Execution, Messages, and Generated program independently. Hiding a panel leaves the Blockly workspace and any active run intact.
 
+On wider screens, drag the dividers to resize the sidebar and Messages panel. You can also focus a divider with Tab and resize with the arrow keys. Home and End select the minimum and maximum size.
+
 ```sh
 SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
 ```
