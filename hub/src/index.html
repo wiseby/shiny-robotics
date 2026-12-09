@@ -39,6 +39,7 @@
       <span id="storage-status" role="status"></span>
       <button type="button" id="focus-mode" aria-pressed="false"
               aria-keyshortcuts="Control+Shift+F" title="Toggle focus mode (Ctrl+Shift+F)" data-i18n-title="workspace.focusShortcut" data-i18n="workspace.focus">Focus mode</button>
+      <button type="button" id="emergency-stop" data-i18n="execution.estop">Emergency stop</button>
     </header>
     <main id="pageContainer">
       <section class="workspace-panel" aria-label="Blockly workspace" data-i18n-aria-label="workspace.blockly">
@@ -52,6 +53,7 @@
           <div class="run-actions">
             <button type="button" id="run-program" disabled data-i18n="execution.run">Run program</button>
             <button type="button" id="stop-program" disabled data-i18n="execution.stop">Stop</button>
+            <button type="button" id="reset-execution" disabled data-i18n="execution.reset">Reset</button>
           </div>
           <dl>
             <dt data-i18n="execution.zeroConnection">Zero connection</dt><dd id="zero-connection"></dd>

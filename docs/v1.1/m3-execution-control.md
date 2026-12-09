@@ -93,8 +93,14 @@ shutdown acknowledgment. The default heartbeat and timeout are 250 ms and
 `SHINY_ROBOTICS_COMMUNICATION_TIMEOUT_MS`. Configure the physical Pico timeout
 with `COMMUNICATION_TIMEOUT_MS` in its firmware entry point.
 
+## M3.6 — Blockly controls
+
+Run, Stop, and Reset availability follows the hub's lifecycle, verified
+connection, and safety state. Emergency stop remains in the toolbar in all
+workspace layouts, including Focus Mode. It sends its request immediately,
+even while a status poll or another control request is in flight.
+
 ## Remaining implementation
- M3.6 and M3.7 add the
-localized controls, diagnostics, and browser status synchronization. M3.8
+ M3.7 adds diagnostics and browser status synchronization. M3.8
 verifies the complete lifecycle, including communication loss and recovery,
 in simulation and on physical hardware.
