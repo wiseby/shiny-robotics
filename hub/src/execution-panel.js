@@ -13,8 +13,7 @@ function errorText(error) {
   ].filter(Boolean).join(' · ');
 }
 
-export function setupRunDrawer() {
-  const drawer = document.getElementById('run-drawer');
+export function setupExecutionPanel() {
   const get = (id) => document.getElementById(id);
   const runButton = get('run-program');
   const stopButton = get('stop-program');
@@ -23,7 +22,7 @@ export function setupRunDrawer() {
   let snapshot;
   let connected = false;
   let pending = false;
-  let reconcileOnOpen = true;
+  let reconcileNeeded = true;
   let timer;
   let renderedRunId;
   const eventNodes = new Map();
@@ -31,11 +30,13 @@ export function setupRunDrawer() {
   function render() {
     const run = snapshot?.run;
     const active = run && !terminalStates.has(run.state);
-    runButton.disabled = !program || !connected || pending || reconcileOnOpen || Boolean(active);
-    stopButton.disabled = !connected || pending || reconcileOnOpen || !active || run.state === 'stopping';
+    runButton.disabled = !program || !connected || pending || reconcileNeeded || Boolean(active);
+    stopButton.disabled = !connected || pending || reconcileNeeded || !active || run.state === 'stopping';
     get('zero-connection').textContent = connected ? 'Connected' : snapshot ? 'Disconnected (stale status)' : 'Disconnected';
     get('pico-link').textContent = snapshot?.pico_link ?? 'unknown';
-    get('run-state').textContent = run ? labels[run.state] ?? run.state : 'No run';
+    const state = run ? labels[run.state] ?? run.state : 'No run';
+    const stateNode = get('run-state');
+    if (stateNode.textContent !== state) stateNode.textContent = state;
     get('run-position').textContent = run
       ? [run.program_id, run.run_id, run.step_path].filter(Boolean).join(' · ')
       : '';
@@ -87,7 +88,7 @@ export function setupRunDrawer() {
   }
 
   async function current() {
-    reconcileOnOpen = false;
+    reconcileNeeded = false;
     try {
       const data = await request('/api/runs/current');
       if (data.error) connected = false;
@@ -106,12 +107,12 @@ export function setupRunDrawer() {
     } finally {
       pending = false;
       render();
-      if (drawer.open) timer = setTimeout(refresh, reconcileOnOpen ? 0 : 1000);
+      timer = setTimeout(refresh, reconcileNeeded ? 0 : 1000);
     }
   }
 
   function refresh() {
-    if (drawer.open) void perform(current);
+    void perform(current);
   }
 
   async function change(path, options, lostReplyMessage) {
@@ -129,14 +130,8 @@ export function setupRunDrawer() {
     }
   }
 
-  drawer.addEventListener('toggle', () => {
-    reconcileOnOpen = true;
-    clearTimeout(timer);
-    render();
-    refresh();
-  });
   window.addEventListener('online', () => {
-    reconcileOnOpen = true;
+    reconcileNeeded = true;
     render();
     refresh();
   });

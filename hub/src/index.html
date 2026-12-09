@@ -36,8 +36,8 @@
       <div class="splitter sidebar-splitter" role="separator" tabindex="0"
            aria-orientation="vertical" aria-label="Program tools width" aria-controls="workspace-sidebar"></div>
       <aside class="workspace-sidebar" id="workspace-sidebar" aria-label="Program tools">
-        <details class="panel" id="run-drawer" open>
-          <summary>Execution</summary>
+        <section class="panel" id="run-drawer" aria-labelledby="execution-heading">
+          <h2 id="execution-heading">Execution</h2>
           <div class="run-actions">
             <button type="button" id="run-program" disabled>Run program</button>
             <button type="button" id="stop-program" disabled>Stop</button>
@@ -51,7 +51,7 @@
           <p id="run-position"></p>
           <p id="run-notice" role="status"></p>
           <p id="run-failure" role="alert"></p>
-        </details>
+        </section>
         <section class="panel" id="generated-panel" aria-labelledby="program-heading" hidden>
           <h2 id="program-heading">Generated program</h2>
           <div id="program-errors" role="status"></div>

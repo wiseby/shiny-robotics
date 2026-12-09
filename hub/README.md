@@ -13,7 +13,7 @@ Connect Hub blocks in a single sequence. Add an **Execute on robot** block where
 
 Use **Values** blocks in hub steps and in robot instructions with value inputs. For example, set a hub variable and connect a reference to it as the speed in a robot container. The Zero resolves the reference when the container runs. The editor saves the workspace and program ID in browser storage and wraps tasks from the previous editor in a single robot container on first load.
 
-Use **Execution** to submit a valid program, stop the active run or inspect its status. The **Messages** panel displays run events while Execution is open. The production files in `dist/` use the [Zero API](../docs/communication-protocol-v1.md#browser-to-zero) on the same origin. To run the development server against a separate Zero API, set its URL before starting webpack.
+Use **Execution** to submit a valid program, stop the active run or inspect its status. **Messages** continues receiving run events when Execution is hidden. The production files in `dist/` use the [Zero API](../docs/communication-protocol-v1.md#browser-to-zero) on the same origin. To run the development server against a separate Zero API, set its URL before starting webpack.
 
 Choose a workspace preset under **View**. **Beginner** opens Execution, **Student** also opens Messages, and **Developer** opens all three panels. Adjust any panel independently to use a **Custom** layout. Changing the layout leaves the Blockly workspace and any active run intact.
 
