@@ -14,6 +14,7 @@ import {workspaceToHubProgram} from './generators/hub-json.js';
 import {setupRunDrawer} from './run-drawer.js';
 import {save, load} from './serialization.js';
 import {toolbox} from './toolbox.js';
+import {setupWorkspacePanels} from './workspace-panels.js';
 import './index.css';
 
 Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks, ...hubBlocks});
@@ -24,6 +25,7 @@ const output = document.getElementById('program-output');
 const feedback = document.getElementById('program-errors');
 const storageStatus = document.getElementById('storage-status');
 const setRunProgram = setupRunDrawer();
+setupWorkspacePanels();
 
 try {
   programId.value = load(workspace) ?? programId.value;

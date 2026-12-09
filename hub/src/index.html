@@ -8,6 +8,14 @@
   <body>
     <header class="toolbar">
       <h1>Shiny Robotics</h1>
+      <details class="view-menu">
+        <summary>View</summary>
+        <div class="view-options" id="panel-controls" role="group" aria-label="Visible panels">
+          <label><input type="checkbox" aria-controls="run-drawer" autocomplete="off" checked /> Execution</label>
+          <label><input type="checkbox" aria-controls="messages-panel" autocomplete="off" checked /> Messages</label>
+          <label><input type="checkbox" aria-controls="generated-panel" autocomplete="off" checked /> Generated program</label>
+        </div>
+      </details>
       <label for="program-id">Program ID</label>
       <input id="program-id" value="my-first-program" />
       <span id="storage-status" role="status"></span>
@@ -33,13 +41,13 @@
           <p id="run-notice" role="status"></p>
           <p id="run-failure" role="alert"></p>
         </details>
-        <section class="panel" aria-labelledby="program-heading">
+        <section class="panel" id="generated-panel" aria-labelledby="program-heading">
           <h2 id="program-heading">Generated program</h2>
           <div id="program-errors" role="status"></div>
           <pre id="program-output"></pre>
         </section>
       </aside>
-      <section class="panel messages-panel" aria-labelledby="messages-heading">
+      <section class="panel messages-panel" id="messages-panel" aria-labelledby="messages-heading">
         <h2 id="messages-heading">Messages</h2>
         <ol id="run-events" aria-label="Run events"></ol>
       </section>

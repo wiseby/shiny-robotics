@@ -29,12 +29,36 @@ h1, h2 {
   max-width: 100%;
 }
 
+.view-menu {
+  position: relative;
+  z-index: 1;
+}
+
+.view-options {
+  position: absolute;
+  inset-inline-start: 0;
+  min-width: max-content;
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  color: #172935;
+  background: #f7fafb;
+  border: 1px solid #cad7dc;
+  border-radius: 0.25rem;
+  box-shadow: 0 0.25rem 0.75rem #17293526;
+}
+
+.view-options label {
+  display: block;
+  padding: 0.25rem;
+  cursor: pointer;
+}
+
 #pageContainer {
   display: grid;
   grid-template-areas:
     "workspace sidebar"
     "messages sidebar";
-  grid-template-columns: minmax(0, 1fr) min(24rem, 38vw);
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr) auto;
   flex: 1;
   min-height: 0;
@@ -52,6 +76,8 @@ h1, h2 {
 
 .workspace-sidebar {
   grid-area: sidebar;
+  width: min(24rem, 38vw);
+  box-sizing: border-box;
   min-width: 0;
   overflow: auto;
   border-inline-start: 1px solid #cad7dc;
@@ -130,6 +156,7 @@ dd {
   }
 
   .workspace-sidebar {
+    width: auto;
     overflow: visible;
     border-inline-start: 0;
     border-top: 1px solid #cad7dc;

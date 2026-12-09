@@ -15,6 +15,8 @@ Use **Values** blocks in hub steps and in robot instructions with value inputs. 
 
 Use **Execution** to submit a valid program, stop the active run or inspect its status. The **Messages** panel displays run events while Execution is open. The production files in `dist/` use the [Zero API](../docs/communication-protocol-v1.md#browser-to-zero) on the same origin. To run the development server against a separate Zero API, set its URL before starting webpack.
 
+Use **View** to show or hide Execution, Messages, and Generated program independently. Hiding a panel leaves the Blockly workspace and any active run intact.
+
 ```sh
 SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
 ```
