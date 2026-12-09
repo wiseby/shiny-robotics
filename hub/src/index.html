@@ -10,10 +10,19 @@
       <h1>Shiny Robotics</h1>
       <details class="view-menu">
         <summary>View</summary>
-        <div class="view-options" id="panel-controls" role="group" aria-label="Visible panels">
-          <label><input type="checkbox" aria-controls="run-drawer" autocomplete="off" checked /> Execution</label>
-          <label><input type="checkbox" aria-controls="messages-panel" autocomplete="off" checked /> Messages</label>
-          <label><input type="checkbox" aria-controls="generated-panel" autocomplete="off" checked /> Generated program</label>
+        <div class="view-options">
+          <label for="workspace-preset">Workspace preset</label>
+          <select id="workspace-preset" autocomplete="off">
+            <option value="beginner">Beginner</option>
+            <option value="student">Student</option>
+            <option value="developer">Developer</option>
+            <option value="custom" disabled>Custom</option>
+          </select>
+          <div id="panel-controls" role="group" aria-label="Visible panels">
+            <label><input type="checkbox" aria-controls="run-drawer" autocomplete="off" checked /> Execution</label>
+            <label><input type="checkbox" aria-controls="messages-panel" autocomplete="off" /> Messages</label>
+            <label><input type="checkbox" aria-controls="generated-panel" autocomplete="off" /> Generated program</label>
+          </div>
         </div>
       </details>
       <label for="program-id">Program ID</label>
@@ -43,7 +52,7 @@
           <p id="run-notice" role="status"></p>
           <p id="run-failure" role="alert"></p>
         </details>
-        <section class="panel" id="generated-panel" aria-labelledby="program-heading">
+        <section class="panel" id="generated-panel" aria-labelledby="program-heading" hidden>
           <h2 id="program-heading">Generated program</h2>
           <div id="program-errors" role="status"></div>
           <pre id="program-output"></pre>
@@ -51,7 +60,7 @@
       </aside>
       <div class="splitter messages-splitter" role="separator" tabindex="0"
            aria-orientation="horizontal" aria-label="Messages height" aria-controls="messages-panel"></div>
-      <section class="panel messages-panel" id="messages-panel" aria-labelledby="messages-heading">
+      <section class="panel messages-panel" id="messages-panel" aria-labelledby="messages-heading" hidden>
         <h2 id="messages-heading">Messages</h2>
         <ol id="run-events" aria-label="Run events"></ol>
       </section>

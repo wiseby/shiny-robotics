@@ -16,6 +16,7 @@ import {setupWorkspaceSplitters} from './workspace-splitters.js';
 import {save, load} from './serialization.js';
 import {toolbox} from './toolbox.js';
 import {setupWorkspacePanels} from './workspace-panels.js';
+import {loadWorkspacePreferences, saveWorkspacePreferences} from './workspace-preferences.js';
 import './index.css';
 
 Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks, ...hubBlocks});
@@ -26,8 +27,13 @@ const output = document.getElementById('program-output');
 const feedback = document.getElementById('program-errors');
 const storageStatus = document.getElementById('storage-status');
 const setRunProgram = setupRunDrawer();
-setupWorkspacePanels();
-setupWorkspaceSplitters();
+const workspacePreferences = loadWorkspacePreferences();
+function updateWorkspacePreferences(changes) {
+  Object.assign(workspacePreferences, changes);
+  saveWorkspacePreferences(workspacePreferences);
+}
+setupWorkspacePanels(workspacePreferences, updateWorkspacePreferences);
+setupWorkspaceSplitters(workspacePreferences, updateWorkspacePreferences);
 
 try {
   programId.value = load(workspace) ?? programId.value;

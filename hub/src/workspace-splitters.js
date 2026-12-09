@@ -1,13 +1,19 @@
-export function setupWorkspaceSplitters() {
+export function setupWorkspaceSplitters(preferences, savePreferences) {
   for (const handle of document.querySelectorAll('.splitter')) {
     const panel = document.getElementById(handle.getAttribute('aria-controls'));
     const isVertical = handle.getAttribute('aria-orientation') === 'vertical';
     const dimension = isVertical ? 'width' : 'height';
     const sizeProperty = isVertical ? '--sidebar-size' : '--messages-size';
+    const preferenceKey = isVertical ? 'sidebarWidth' : 'messagesHeight';
     const coordinate = isVertical ? 'clientX' : 'clientY';
     const growKey = isVertical ? 'ArrowLeft' : 'ArrowUp';
     const shrinkKey = isVertical ? 'ArrowRight' : 'ArrowDown';
     let drag;
+    const preferredSize = preferences[preferenceKey];
+    if (Number.isFinite(preferredSize) && preferredSize > 0) {
+      // CSS applies the limits for the current viewport.
+      panel.style.setProperty(sizeProperty, `${preferredSize}px`);
+    }
 
     const currentSize = () => panel.getBoundingClientRect()[dimension];
 
@@ -21,7 +27,9 @@ export function setupWorkspaceSplitters() {
 
     function resize(size) {
       const [min, max] = limits();
-      panel.style.setProperty(sizeProperty, `${Math.max(min, Math.min(max, size))}px`);
+      const boundedSize = Math.max(min, Math.min(max, size));
+      panel.style.setProperty(sizeProperty, `${boundedSize}px`);
+      return boundedSize;
     }
 
     handle.addEventListener('pointerdown', (event) => {
@@ -33,11 +41,14 @@ export function setupWorkspaceSplitters() {
 
     handle.addEventListener('pointermove', (event) => {
       if (drag?.pointerId !== event.pointerId) return;
-      resize(drag.size + drag.coordinate - event[coordinate]);
+      drag.preferredSize = resize(drag.size + drag.coordinate - event[coordinate]);
     });
 
     handle.addEventListener('lostpointercapture', (event) => {
       if (drag?.pointerId !== event.pointerId) return;
+      if (drag.preferredSize !== undefined) {
+        savePreferences({[preferenceKey]: drag.preferredSize});
+      }
       drag = undefined;
       handle.classList.remove('dragging');
     });
@@ -52,7 +63,7 @@ export function setupWorkspaceSplitters() {
         default: return;
       }
       event.preventDefault();
-      resize(size);
+      savePreferences({[preferenceKey]: resize(size)});
     });
 
     const observer = new ResizeObserver(() => {

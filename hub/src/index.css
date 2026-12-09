@@ -53,6 +53,13 @@ h1, h2 {
   cursor: pointer;
 }
 
+#workspace-preset {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 0.5rem;
+  font: inherit;
+}
+
 #pageContainer {
   display: grid;
   grid-template-areas:

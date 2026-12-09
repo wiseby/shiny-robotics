@@ -15,9 +15,11 @@ Use **Values** blocks in hub steps and in robot instructions with value inputs. 
 
 Use **Execution** to submit a valid program, stop the active run or inspect its status. The **Messages** panel displays run events while Execution is open. The production files in `dist/` use the [Zero API](../docs/communication-protocol-v1.md#browser-to-zero) on the same origin. To run the development server against a separate Zero API, set its URL before starting webpack.
 
-Use **View** to show or hide Execution, Messages, and Generated program independently. Hiding a panel leaves the Blockly workspace and any active run intact.
+Choose a workspace preset under **View**. **Beginner** opens Execution, **Student** also opens Messages, and **Developer** opens all three panels. Adjust any panel independently to use a **Custom** layout. Changing the layout leaves the Blockly workspace and any active run intact.
 
 On wider screens, drag the dividers to resize the sidebar and Messages panel. You can also focus a divider with Tab and resize with the arrow keys. Home and End select the minimum and maximum size.
+
+The browser remembers your preset, custom panel visibility, and divider sizes separately from your Blockly program.
 
 ```sh
 SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
