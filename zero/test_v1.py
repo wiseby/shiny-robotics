@@ -139,8 +139,9 @@ class RunTests(unittest.TestCase):
                     expected = [(1, "upload"), (1, "start"), (1, "status")]
                     if not delivered:
                         expected.append((1, "start"))
-                    self.assertEqual([(i, op) for i, op, _ in requests], expected + [(2, "upload"), (2, "start")])
-                    self.assertEqual(pico.motors[0].speed, 40)
+                    self.assertEqual([(i, op) for i, op, _ in requests], expected + [(2, "upload"), (2, "start"), (0, "shutdown")])
+                    self.assertEqual(pico.motors[0].speed, 0)
+                    self.assertEqual(pico.motors[0].direction, "stopped")
 
     def test_stop_after_upload_prevents_start(self):
         pico = SimulatedPico()
@@ -168,7 +169,7 @@ class RunTests(unittest.TestCase):
             release.set()
         run = self.await_state(client, "cancelled")["run"]
         self.assertEqual(run["robot_execution"]["state"], "cancelled")
-        self.assertEqual(operations, ["upload", "stop"])
+        self.assertEqual(operations, ["upload", "shutdown"])
 
     def test_unreachable_robot_retries_and_marks_state_unknown(self):
         pico = SimulatedPico()
@@ -178,7 +179,7 @@ class RunTests(unittest.TestCase):
             def exchange(self, line, timeout):
                 request = decode_line(line)
                 requests.append((request["op"], request["request_id"]))
-                if request["op"] in ("status", "stop"):
+                if request["op"] in ("status", "shutdown"):
                     raise TimeoutError
                 return pico.exchange(line, timeout)
 
@@ -190,7 +191,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(snapshot["pico_link"], "unreachable")
         self.assertEqual(snapshot["run"]["error"]["code"], "COMMUNICATION_TIMEOUT")
         self.assertEqual(snapshot["run"]["robot_execution"], {"execution_id": 1, "state": "unknown"})
-        self.assertEqual([op for op, _ in requests], ["upload", "start", "status", "status", "stop", "stop"])
+        self.assertEqual([op for op, _ in requests], ["upload", "start", "status", "status", "shutdown", "shutdown"])
         self.assertEqual(requests[2], requests[3])
         self.assertEqual(requests[4], requests[5])
 

@@ -70,9 +70,16 @@ authorizing commands against that retained invocation.
 - Firmware rejects mismatched or untagged commands for a tagged container and
   rejects another Start after cancellation without energizing outputs.
 
+## M3.3 — Cancellation and completion
+
+Run termination sends a robot-wide shutdown. The hub waits for Pico
+confirmation before reporting completion or successful cancellation. A
+failed confirmation during normal completion or Stop enters `FAULT`. The
+Pico cancels queued work and clears outputs and stored motor speeds.
+
 ## Remaining implementation
 
-M3.3 adds confirmed cancellation and automatic actuator shutdown. M3.4 adds Pico safety latching
+M3.4 adds Pico safety latching
 and explicit reset. M3.5 adds heartbeat supervision. M3.6 and M3.7 add the
 localized controls, diagnostics, and browser status synchronization. M3.8
 verifies the complete lifecycle, including communication loss and recovery,

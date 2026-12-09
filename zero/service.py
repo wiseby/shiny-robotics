@@ -169,8 +169,14 @@ class RunService:
             LOGGER.exception("Unexpected interpreter failure")
             error = ProgramError("INTERNAL_ERROR", "Interpreter failed unexpectedly", run.step_path).detail
 
+        try:
+            self.stop_robot(run)
+        except ProgramError as exc:
+            if error is None or run.stop.is_set():
+                error = ProgramError("STOP_TIMEOUT", exc.detail["message"], run.step_path).detail
+
         with self.condition:
-            if run.stop.is_set():
+            if run.stop.is_set() and error is None:
                 self.transition("IDLE")
                 run.state = "cancelled"
                 run.record("cancelled", "Run cancelled")
@@ -240,32 +246,25 @@ class RunService:
             self.execution_id += 1
             run.robot_execution = {"execution_id": self.execution_id, "state": "unknown"}
 
-        clean_up = False
-        try:
-            response = self.request(run, "upload", program=program)
-            clean_up = True
-            if response["state"] != "ready":
-                raise ProgramError("PROTOCOL_ERROR", "Upload did not return ready", path)
-            response = self.start_robot(run)
-            while response["state"] == "running":
-                run.stop.wait(self.poll_interval)
-                response = self.request(run, "status")
-            if response["state"] == "failed":
-                failure = response["error"]
-                raise ProgramError("ROBOT_RUNTIME_ERROR", failure["message"], path, failure["step_path"])
-            if response["state"] != "completed":
-                raise ProgramError("PROTOCOL_ERROR", f"Unexpected robot state {response['state']}", path)
+        response = self.request(run, "upload", program=program)
+        if response["state"] != "ready":
+            raise ProgramError("PROTOCOL_ERROR", "Upload did not return ready", path)
+        response = self.start_robot(run)
+        while response["state"] == "running":
+            run.stop.wait(self.poll_interval)
+            response = self.request(run, "status")
+        if response["state"] == "failed":
+            failure = response["error"]
+            raise ProgramError("ROBOT_RUNTIME_ERROR", failure["message"], path, failure["step_path"])
+        if response["state"] != "completed":
+            raise ProgramError("PROTOCOL_ERROR", f"Unexpected robot state {response['state']}", path)
 
-            bindings = self.bindings(step.get("outputs", {}), response["results"], path)
-            with self.condition:
-                self.check_stop(run)
-                variables.update(bindings)
-                run.record("container_finished", "Robot container finished")
-                run.state = "running"
-        except Exception:
-            if clean_up:
-                self.stop_robot(run)
-            raise
+        bindings = self.bindings(step.get("outputs", {}), response["results"], path)
+        with self.condition:
+            self.check_stop(run)
+            variables.update(bindings)
+            run.record("container_finished", "Robot container finished")
+            run.state = "running"
 
     @staticmethod
     def bindings(outputs, results, path):
@@ -292,23 +291,21 @@ class RunService:
         raise ProgramError("COMMUNICATION_TIMEOUT", "Could not establish that the robot started", run.step_path)
 
     def stop_robot(self, run):
-        try:
-            response = self.request(run, "stop", cleanup=True)
-            if response["state"] not in TERMINAL:
-                self.observe(run, "ok", "unknown")
-        except ProgramError:
-            self.observe(run, self.pico_link, "unknown")
+        response = self.request(run, "shutdown", cleanup=True, system=True)
+        if response["state"] not in TERMINAL:
+            self.observe(run, "ok", "unknown")
+            raise ProgramError("STOP_TIMEOUT", "Robot did not confirm shutdown", run.step_path)
 
     def observe(self, run, link, state=None):
         with self.condition:
             self.pico_link = link
-            if state is not None:
+            if state is not None and run.robot_execution is not None:
                 run.robot_execution["state"] = state
 
-    def request(self, run, op, *, cleanup=False, announce_start=False, **fields):
+    def request(self, run, op, *, cleanup=False, announce_start=False, system=False, **fields):
         self.request_id += 1
         request_id = str(self.request_id)
-        execution_id = run.robot_execution["execution_id"]
+        execution_id = 0 if system else run.robot_execution["execution_id"]
         line = encode_line({
             "version": 1, "request_id": request_id, "execution_id": execution_id,
             "run_id": run.run_id, "op": op, **fields,

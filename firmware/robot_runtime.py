@@ -36,13 +36,18 @@ class Pico:
         self.error = None
         self.queue = None
 
-    def stop_outputs(self):
+    def stop_outputs(self, *, clear_speed=False, confirm=False):
+        failed = False
         for motor in self.motors.values():
             try:
+                if clear_speed:
+                    motor.speed = 0
                 motor.command({"op": "motor.stop"})
             except Exception:
                 # A driver failure must not prevent stopping the other motors.
-                pass
+                failed = True
+        if failed and confirm:
+            raise ProtocolError("SHUTDOWN_FAILED", "Could not stop every motor output")
 
     def upload(self, execution_id, run_id, program):
         if execution_id < self.execution_id:
@@ -69,6 +74,12 @@ class Pico:
         execution_id = request["execution_id"]
         op = request.get("op")
         version = request.get("version")
+        if execution_id == 0 and type(version) is int and version == 1 and op == "shutdown":
+            if self.state in ("ready", "running", None):
+                self.state = "cancelled"
+            self.queue = None
+            self.stop_outputs(clear_speed=True, confirm=True)
+            return
         if execution_id <= 0 or type(version) is not int or op not in ("upload", "start", "status", "stop"):
             raise ProtocolError("INVALID_REQUEST", "Expected a v1 command and positive execution ID")
         if version != 1:
@@ -94,10 +105,12 @@ class Pico:
                 queue.append(Context(task["steps"], f"/tasks/{index}/steps", task["id"]))
             self.queue = queue
             self.state = "running"
-        elif op == "stop" and self.state in ("ready", "running"):
-            self.queue = None
-            self.state = "cancelled"
-            self.stop_outputs()
+        elif op == "stop":
+            if self.state in ("ready", "running"):
+                self.queue = None
+                self.state = "cancelled"
+            if run_id is not None or self.state == "cancelled":
+                self.stop_outputs(clear_speed=run_id is not None, confirm=True)
 
     def advance_context(self, context):
         if context.deadline is not None:

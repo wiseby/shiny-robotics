@@ -122,6 +122,12 @@ class SimulatedPico:
         execution_id = request["execution_id"]
         op = request.get("op")
         version = request.get("version")
+        if execution_id == 0 and type(version) is int and version == 1 and op == "shutdown":
+            if self.state in ("ready", "running", None):
+                self.state = "cancelled"
+            self.context = self.wake = None
+            self.stop_outputs()
+            return
         if execution_id <= 0 or type(version) is not int or op not in ("upload", "start", "status", "stop"):
             raise ProgramError("INVALID_REQUEST", "Expected a v1 command and positive execution ID")
         if version != 1:
@@ -148,12 +154,19 @@ class SimulatedPico:
             self.context = concurrent((task["steps"] for task in self.program["tasks"]), self.clock(), self.motors)
             self.wake = next(self.context, None)
             self.advance()
-        elif op == "stop" and self.state in ("ready", "running"):
-            self.state = "cancelled"
-            self.context = None
-            self.wake = None
-            for motor in self.motors.values():
-                motor.direction = "stopped"
+        elif op == "stop":
+            if self.state in ("ready", "running"):
+                self.state = "cancelled"
+                self.context = None
+                self.wake = None
+            if run_id is not None or self.state == "cancelled":
+                self.stop_outputs(clear_speed=run_id is not None)
+
+    def stop_outputs(self, *, clear_speed=True):
+        for motor in self.motors.values():
+            motor.direction = "stopped"
+            if clear_speed:
+                motor.speed = 0
 
     def advance(self):
         if self.state != "running":

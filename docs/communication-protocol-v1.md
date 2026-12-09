@@ -144,3 +144,8 @@ On completion, the Zero validates any required bindings, records `container_fini
 ## Deferred hardware work
 
 nRF24L01+ framing, automatic reconnect and restart behavior, sensor operations and named result production, motor state at container boundaries, and a Pico-local communication-loss watchdog remain open.
+
+M3.3 adds the `shutdown` operation at execution ID zero. It cancels the
+retained container and clears all actuator outputs and stored motor speeds.
+A terminal success response confirms the Pico processed shutdown. The hub
+uses this operation before publishing completion or successful cancellation.
