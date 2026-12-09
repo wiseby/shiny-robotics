@@ -42,6 +42,7 @@ class PicoLink:
         if execution_id == 0:
             response["safety_latch"] = self.pico.safety_latch
             response["retained_execution_id"] = self.pico.execution_id
+            response["retained_state"] = self.pico.state
         return (json.dumps(response) + "\n").encode("utf-8")
 
     def feed(self, chunk):

@@ -1,4 +1,4 @@
-# Pico firmware v1
+# Pico firmware v1.1
 
 The original Raspberry Pi Pico runs this firmware on MicroPython. It implements the [Robot Program JSON v1](../docs/program-format-v1.md) motor, wait and parallel operations and the [v1 JSON Lines protocol](../docs/communication-protocol-v1.md#zero-to-simulated-pico). Upload validates and retains one program in RAM. Start puts its tasks on a round-robin queue. Waits suspend individual contexts, and a task resumes after all of its parallel branches finish. The main loop processes serial input and advances the queue independently of Status requests.
 
@@ -52,18 +52,28 @@ mpremote connect /dev/ttyACM0 reset
 
 To apply a local override, run `mpremote connect /dev/ttyACM0 fs cp pins.json :pins.json` before resetting. To restore the defaults, remove `:pins.json` with `mpremote connect /dev/ttyACM0 fs rm :pins.json` and reset.
 
-Upload a small program and check for `ready`, then send Start and poll Status for `completed`. For a motor test, use set speed, forward, a short wait and an explicit motor stop. Send Stop during the wait to test cancellation.
+For M3 testing, connect the matching Zero service over UART. The Pico
+watchdog requires a heartbeat stream, and the Zero sends it automatically.
+A Pico that boots without heartbeats can latch a communication fault. Once
+the Zero reports a verified connection, use Reset in the Blockly execution
+panel before starting a program.
+
 
 ## Session behavior
 
 - Requests accept LF or CRLF and up to 8192 bytes before LF. Oversized lines are discarded through the next LF. Keep one request outstanding and reuse its IDs on retry.
-- A successful completion preserves motor output and configured speed across invocations, matching the simulator. Include `motor.stop` in the program when output should stop on completion. Cancellation and runtime failure attempt to stop every output. Configured speeds start at zero on boot.
-- Execution IDs increase during a paired session. Reset both endpoints together to begin a fresh ID sequence. To connect FastAPI to this UART endpoint, select the device in the [Zero setup](../zero/README.md#connect-a-physical-pico).
-- Physical reconnect, a link-loss watchdog, radio framing and sensor results remain open under the [architecture](../docs/architecture.md#open-decisions).
+- Motor speed and direction can persist between containers in one hub run.
+  The hub sends robot-wide shutdown at run termination and waits for
+  acknowledgment. Shutdown clears all outputs and stored speeds.
+- The Pico monitors heartbeats independently of its task queue. A missed
+  communication deadline stops outputs and latches a fault until Reset.
+- Execution IDs increase during a paired session. The hub reads the retained
+  Pico ID on startup and shuts down work left by a previous hub process.
+  See [Zero setup](../zero/README.md#connect-a-physical-pico).
 
 Run the host-side checks with `python -m unittest discover -s firmware`. They exercise the protocol, task queue and PWM command logic with a fake clock and outputs.
 
-## Paste-ready Minicom tests
+## Legacy v1 Minicom examples
 
 Open `minicom -D /dev/ttyUSB0 -b 115200` with 8N1 and both flow-control settings off. Paste **one JSON line at a time**, then send LF with **Ctrl+J** if the paste did not include a newline. **Ctrl+A**, then **E**, toggles local echo. Wait for each reply before sending the next line.
 

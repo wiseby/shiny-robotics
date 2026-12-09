@@ -108,6 +108,25 @@ browser connection hides the Pico connection claim and disables controls
 that require a current snapshot. Status and event labels use the selected
 language. The message terminal retains diagnostic codes and details.
 
-## Remaining implementation
+## M3.8 — Integration checks
 
-M3.8 verifies the complete lifecycle in simulation and on physical hardware.
+Host-side checks cover motor shutdown on completion, normal cancellation,
+E-stop and Reset, stale messages, heartbeat loss and recovery, retained Pico
+work after hub restart, and reconnecting a browser to an active run.
+
+### Physical acceptance
+
+1. Deploy matching hub and Pico versions, start the Zero service on the UART
+   device, and confirm the execution panel reports a verified connection.
+   If a boot-time communication fault is shown, use Reset.
+2. Run a low-speed motor program with a short wait and no explicit motor stop.
+   Verify that the motor stops when the hub reports completion.
+3. Run a longer wait. Use Stop and verify that the motor stops, the hub returns
+   to Ready, and another run can start.
+4. Trigger E-stop in Focus Mode. Verify that the motor stops and Run stays
+   unavailable until Reset. Verify that Reset causes no movement.
+5. Interrupt UART during a run. Verify local motor shutdown within the
+   configured watchdog window. Reconnect and verify that explicit Reset is
+   needed and that the interrupted run stays cancelled.
+6. Reload the browser during a healthy run. Verify that execution continues
+   and the panel recovers the same run and elapsed time.

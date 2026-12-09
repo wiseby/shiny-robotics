@@ -126,6 +126,52 @@ class RunTests(unittest.TestCase):
             self.assertEqual(client.post("/api/runs", json=program).status_code, 409)
             self.assertEqual(client.post("/api/execution/reset").status_code, 202)
 
+    def test_robot_execution_and_browser_reconnection(self):
+        pico = SimulatedPico()
+        app = create_app(transport_factory=lambda: pico, poll_interval=0.005)
+        drive = [
+            {"op": "motor.set_speed", "motor": 0, "speed": 30},
+            {"op": "motor.forward", "motor": 0},
+        ]
+        with TestClient(app) as client:
+            start = client.post("/api/runs", json=hub_program(container(
+                *drive, {"op": "wait", "duration_ms": 150},
+            )))
+            self.assertEqual(start.status_code, 202)
+            started = self.await_state(client, "waiting_for_robot")
+            deadline = time.monotonic() + 1
+            while pico.motors[0].direction != "forward" and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.assertEqual(pico.motors[0].direction, "forward")
+            reconnect = TestClient(app)
+            try:
+                current = reconnect.get("/api/runs/current").json()
+                self.assertEqual(current["run"]["run_id"], started["run"]["run_id"])
+                self.assertEqual(current["execution_state"], "RUNNING")
+                done = self.await_state(reconnect, "completed")
+                self.assertEqual(done["execution_state"], "COMPLETED")
+                self.assertGreaterEqual(done["run"]["elapsed_ms"], 140)
+                self.assertEqual(pico.motors[0].direction, "stopped")
+                self.assertEqual(pico.motors[0].speed, 0)
+            finally:
+                reconnect.close()
+
+    def test_hub_restart_shuts_down_retained_pico_work(self):
+        pico = SimulatedPico()
+        run_id = "a" * 32
+        program = container({"op": "wait", "duration_ms": 10_000})["program"]
+        for op, fields in (("upload", {"program": program}), ("start", {})):
+            line = encode_line({
+                "version": 1, "request_id": op, "execution_id": 7, "run_id": run_id, "op": op, **fields,
+            })
+            self.assertTrue(decode_line(pico.exchange(line, 1)[0])["ok"])
+        self.assertEqual(pico.state, "running")
+        with TestClient(create_app(transport_factory=lambda: pico)) as client:
+            self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "FAULT")
+            self.assertEqual(pico.state, "cancelled")
+            self.assertEqual(client.app.state.runs.execution_id, 7)
+            self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+
     def test_api_errors_and_stop(self):
         client = self.client()
         self.assertEqual(client.get("/api/runs/current").json(), {

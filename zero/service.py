@@ -120,9 +120,9 @@ class RunService:
             and time.monotonic() - self.last_heartbeat < self.communication_timeout
         )
 
-    def heartbeat(self, run=None):
+    def heartbeat(self, run=None, *, force=False):
         now = time.monotonic()
-        if now < self.next_heartbeat:
+        if not force and now < self.next_heartbeat:
             return
         self.next_heartbeat = now + self.heartbeat_interval
         fault = None
@@ -134,11 +134,22 @@ class RunService:
                     fault = "COMM_TIMEOUT"
         else:
             with self.condition:
-                self.last_heartbeat = time.monotonic()
+                now = time.monotonic()
+                previous_heartbeat = self.last_heartbeat
+                self.last_heartbeat = now
                 self.execution_id = max(self.execution_id, response["retained_execution_id"])
                 fault = self.safety_latch
+                orphaned = previous_heartbeat is None and response["retained_state"] in ("ready", "running")
+                if not fault and now - (previous_heartbeat or self.supervision_started) >= self.communication_timeout:
+                    fault = "COMM_TIMEOUT"
                 if self.execution_state == "ESTOP" and self.safety_latch != "ESTOP_ACTIVE":
                     self.control_operation = "estop"
+            if orphaned:
+                fault = fault or "RESET_REQUIRED"
+                try:
+                    self.request(None, "shutdown", cleanup=True, system=True)
+                except ProgramError:
+                    LOGGER.warning("Could not confirm shutdown of the retained Pico invocation")
         if not fault:
             return
         error = ProgramError(fault, "Robot safety recovery requires explicit reset")
@@ -436,16 +447,22 @@ class RunService:
         })
         attempts = 1 if op in ("start", "heartbeat") else self.retries + 1
         for _ in range(attempts):
+            if op == "shutdown" and run is not None and self.execution_state == "ESTOP":
+                raise ProgramError("ESTOP_ACTIVE", "Emergency stop takes priority", path)
             if not cleanup:
                 self.check_stop(run)
-                self.heartbeat(run)
+                self.heartbeat(run, force=op == "upload" and len(line) > 2048)
                 with self.condition:
                     # This check authorizes the following transmission, including Start.
                     self.check_stop(run)
                     if announce_start:
                         run.record("container_started", "Robot container started")
             try:
-                replies = self.transport.exchange(line, min(self.request_timeout, self.heartbeat_interval))
+                budget = (
+                    self.communication_timeout - self.heartbeat_interval
+                    if op == "upload" else self.heartbeat_interval
+                )
+                replies = self.transport.exchange(line, min(self.request_timeout, budget))
                 for reply in replies:
                     response = decode_line(reply)
                     if (response.get("request_id") != request_id
@@ -475,6 +492,9 @@ class RunService:
             retained_id = response.get("retained_execution_id")
             if (
                 type(retained_id) is not int or retained_id < 0
+                or "retained_state" not in response
+                or (response["retained_state"] is not None
+                    and (not isinstance(response["retained_state"], str) or response["retained_state"] not in ROBOT_STATES))
                 or "safety_latch" not in response
                 or response["safety_latch"] not in (None, "ESTOP_ACTIVE", "COMM_TIMEOUT")
             ):

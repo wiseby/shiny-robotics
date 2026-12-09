@@ -123,6 +123,7 @@ class SimulatedPico:
         if execution_id == 0:
             response["safety_latch"] = self.safety_latch
             response["retained_execution_id"] = self.execution_id
+            response["retained_state"] = self.state
         return (encode_line(response),)
 
     def handle(self, request):
