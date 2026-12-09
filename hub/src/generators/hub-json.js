@@ -1,3 +1,4 @@
+import {t} from '../i18n/index.js';
 import {robotProgram} from './program-json.js';
 import {validateProgram} from '../validation/program.js';
 
@@ -6,11 +7,11 @@ function* chain(firstBlock) {
 }
 
 export function workspaceToHubProgram(workspace, programId) {
-  if (!programId.trim()) throw new Error('Enter a program ID.');
-  if (workspace.getAllBlocks(false).length > 1000) throw new Error('Use at most 1,000 blocks.');
+  if (!programId.trim()) throw new Error(t('validation.programId'));
+  if (workspace.getAllBlocks(false).length > 1000) throw new Error(t('validation.blockLimit'));
   const roots = workspace.getTopBlocks(false);
   if (roots.length > 1 || (roots.length === 1 && !roots[0].type.startsWith('hub_'))) {
-    throw new Error('Connect the hub steps in one sequence and place robot tasks inside Execute on robot.');
+    throw new Error(t('validation.root'));
   }
 
   let containerCount = 0;
@@ -25,7 +26,7 @@ export function workspaceToHubProgram(workspace, programId) {
           const program = robotProgram(tasks, `${programId}-robot-${++containerCount}`, readValue);
           const {errors} = validateProgram(program, {template: true});
           if (errors.length) {
-            throw new Error(`Robot container ${containerCount}: ${errors[0].message}`);
+            throw new Error(t('validation.container', {index: containerCount, message: errors[0].message}));
           }
           return {op: 'execute_on_robot', program};
         }
@@ -40,7 +41,7 @@ export function workspaceToHubProgram(workspace, programId) {
         case 'hub_while':
           return {op: 'while', condition: read('CONDITION', 'boolean'), steps: body('BODY')};
         default:
-          throw new Error('Connect each value to an input on a step or another value.');
+          throw new Error(t('validation.looseValue'));
       }
     });
   }
@@ -49,13 +50,13 @@ export function workspaceToHubProgram(workspace, programId) {
 }
 
 function checkDepth(depth) {
-  if (depth > 32) throw new Error('Reduce nesting to at most 32 levels.');
+  if (depth > 32) throw new Error(t('validation.nesting'));
 }
 
 function variableName(block) {
   const name = block.getFieldValue('NAME');
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error('Variable names must start with a letter or underscore and contain only letters, digits and underscores.');
+    throw new Error(t('validation.variableName'));
   }
   return name;
 }
@@ -63,15 +64,15 @@ function variableName(block) {
 function readValue(block, input, expected, depth = 0) {
   checkDepth(depth);
   const target = block.getInputTargetBlock(input);
-  if (!target) throw new Error(`Connect a value to the ${input.toLowerCase()} input.`);
+  if (!target) throw new Error(t('validation.missingInput', {input: t(`inputs.${input.toLowerCase()}`)}));
   const result = expression(target, depth);
   if (typeof result === 'object' || expected === undefined) return result;
   if (expected === 'boolean') {
-    if (typeof result !== 'boolean') throw new Error('A condition needs a boolean value.');
+    if (typeof result !== 'boolean') throw new Error(t('validation.boolean'));
   } else if (!Number.isSafeInteger(result) || result < 0 || (expected === 'motor speed' && result > 100)) {
     throw new Error(expected === 'motor speed'
-      ? 'Motor speed must be a whole number from 0 to 100.'
-      : `Enter a non-negative whole number for ${expected}.`);
+      ? t('validation.speed')
+      : t('validation.nonnegative', {input: t(expected === 'motor ID' ? 'inputs.motorId' : `inputs.${expected}`)}));
   }
   return result;
 }
@@ -81,7 +82,7 @@ function expression(block, depth) {
   switch (block.type) {
     case 'hub_number': {
       const number = block.getFieldValue('VALUE');
-      if (!Number.isFinite(number)) throw new Error('Enter a finite number.');
+      if (!Number.isFinite(number)) throw new Error(t('validation.finite'));
       return number;
     }
     case 'hub_boolean':
@@ -97,6 +98,6 @@ function expression(block, depth) {
     case 'hub_logic':
       return {operator: block.getFieldValue('OP'), left: read('LEFT'), right: read('RIGHT')};
     default:
-      throw new Error('Use a supported value block.');
+      throw new Error(t('validation.valueBlock'));
   }
 }

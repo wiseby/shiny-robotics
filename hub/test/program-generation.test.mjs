@@ -8,7 +8,9 @@ import {blocks as timing} from '../src/blocks/timing.js';
 import {workspaceToProgram} from '../src/generators/program-json.js';
 import {validateProgram} from '../src/validation/program.js';
 import {validateWorkspace} from '../src/validation/workspace.js';
+import {applyBlocklyMessages} from '../src/localized-workspace.js';
 
+applyBlocklyMessages();
 Blockly.common.defineBlocks({...control, ...motors, ...tasks, ...timing});
 
 function stack(parent, input, ...blocks) {

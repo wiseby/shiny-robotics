@@ -1,3 +1,4 @@
+import {t} from '../i18n/index.js';
 export function workspaceToProgram(workspace) {
   return robotProgram(workspace.getTopBlocks(true), 'my-first-program');
 }
@@ -13,7 +14,7 @@ export function robotProgram(tasks, programId, readValue) {
 
 function taskToObject(block, index, readValue) {
   if (block.type !== 'robot_task') {
-    throw new Error('Every top-level block must be a Task.');
+    throw new Error(t('validation.topLevelTask'));
   }
   return {
     id: index === 0 ? 'main' : `task-${index + 1}`,
@@ -63,6 +64,6 @@ function blockToOperation(block, readValue) {
         })),
       };
     default:
-      throw new Error(`Unsupported block type "${block.type}".`);
+      throw new Error(t('validation.unsupportedBlock', {type: block.type}));
   }
 }

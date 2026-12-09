@@ -23,7 +23,9 @@ The browser remembers your preset, custom panel visibility, and divider sizes se
 
 Toggle **Focus mode** from the header, the **View** menu, or with **Ctrl+Shift+F**. Press **Esc** to exit. Focus mode gives Blockly the full workspace and restores the previous layout on exit. Reloading starts in the normal layout.
 
-**Messages** shows timestamped run events. Filter by System, Debug, or Error, or use **Clear** to empty the local history. The panel retains up to 1,000 events received during the current page session.
+Choose **English** or **Svenska** under **Settings**. The browser remembers the choice, and you can switch while editing a program. See the [M2 specification](../docs/v1.1/m2-internationalisation.md) and [translation guide](../docs/translation-guide.md).
+
+**Messages** shows timestamped run events and raw diagnostics. Filter by System, Debug, or Error, or use **Clear** to empty the local history. The panel retains up to 1,000 events received during the current page session.
 
 **Generated program** shows read-only, formatted JSON with syntax highlighting and line numbers. Fold objects and arrays from the gutter, use **Expand all** or **Collapse all**, or copy the complete JSON with **Copy JSON**. After **Collapse all**, opening a section leaves its nested sections folded.
 

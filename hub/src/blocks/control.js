@@ -3,10 +3,11 @@ import * as Blockly from 'blockly';
 export const blocks = Blockly.common.createBlockDefinitionsFromJsonArray([
   {
     type: 'robot_parallel',
-    message0: 'Run at the same time',
-    message1: 'Branch A %1',
+    tooltip: '%{BKY_SHINY_PARALLEL_HELP}',
+    message0: '%{BKY_SHINY_PARALLEL}',
+    message1: '%{BKY_SHINY_BRANCH_A}',
     args1: [{type: 'input_statement', name: 'BRANCH_A', check: 'RobotStep'}],
-    message2: 'Branch B %1',
+    message2: '%{BKY_SHINY_BRANCH_B}',
     args2: [{type: 'input_statement', name: 'BRANCH_B', check: 'RobotStep'}],
     previousStatement: 'RobotStep',
     nextStatement: 'RobotStep',

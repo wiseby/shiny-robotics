@@ -6,7 +6,9 @@ import {blocks as control} from '../src/blocks/control.js';
 import {blocks as tasks} from '../src/blocks/tasks.js';
 import {workspaceToHubProgram} from '../src/generators/hub-json.js';
 import {validateProgram} from '../src/validation/program.js';
+import {applyBlocklyMessages} from '../src/localized-workspace.js';
 
+applyBlocklyMessages();
 Blockly.common.defineBlocks({...hub, ...control, ...tasks});
 
 test('generates a sequential hub program with a robot template inside a loop', (t) => {
