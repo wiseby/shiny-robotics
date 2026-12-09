@@ -30,3 +30,11 @@ Toggle **Focus mode** from the header, the **View** menu, or with **Ctrl+Shift+F
 ```sh
 SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
 ```
+
+## Manual workspace regression check
+
+1. Start the [Zero simulator](../zero/README.md#start-the-full-chain-for-development). Add an **Execute on robot** block with a **Task** containing a two-second wait. Run it and check that Execution reaches **Completed**.
+2. Select **Developer**. Check the timestamped events under **Messages**. Use **Clear** and verify that the same events stay cleared after the next status refresh.
+3. Use **Collapse all** in **Generated program**, then expand the root. Nested sections should stay folded. Copy the full JSON and verify that it includes the wait.
+4. Drag both dividers and hide a panel through **View**. Reload and verify that the custom layout and program both return. Toggle Focus Mode and exit with **Esc**. The layout and blocks should be restored.
+5. Set the wait to ten seconds and run again. Enter and exit Focus Mode during the run, then use **Stop** and verify **Cancelled**. On a narrow window, check that the panels stack and Blockly remains usable.

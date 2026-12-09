@@ -11,22 +11,20 @@ python3 -m venv zero/.venv
 zero/.venv/bin/pip install -r zero/requirements.txt
 ```
 
-Use the Blockly Hub v1 build with the Run drawer. On this firmware branch the Hub v1 sources live in a separate checkout of `codex/blockly-hub-v1`. Build them in development mode for browser debugging.
+Install the Blockly Hub dependencies from the repository root.
 
 ```sh
-cd /path/to/blockly-hub-v1/hub
-npm ci
-npm exec -- webpack --mode development
+npm --prefix hub ci
 ```
 
-In the Zero checkout, export `SHINY_ROBOTICS_BLOCKLY_DIST=/path/to/blockly-hub-v1/hub/build`. The launcher also picks up an existing `hub/dist` in the Zero checkout. If Hub v1 sources are in that checkout, run `npm --prefix hub ci` once and the launcher will rebuild them at startup.
+The launcher rebuilds the frontend at startup. Set `SHINY_ROBOTICS_BLOCKLY_DIST` to serve an existing build.
 
 ```sh
 bash zero/dev.sh --simulator
 bash zero/dev.sh --serial /dev/ttyUSB0
 ```
 
-Run either command and open the [Blockly editor](http://127.0.0.1:8000/). The Run drawer shows the browser connection, Pico link, execution state, and errors. The launcher prints the chosen build and connection and runs a single FastAPI worker without automatic reload so code changes do not silently reset the Zero's execution IDs. To visit from another computer, start with `UVICORN_HOST=0.0.0.0` and open port 8000 on the Zero's IP address.
+Run either command and open the [Blockly editor](http://127.0.0.1:8000/). The Execution panel shows the browser connection, Pico link, execution state, and errors. The launcher prints the chosen build and connection and runs a single FastAPI worker without automatic reload so code changes do not silently reset the Zero's execution IDs. To visit from another computer, start with `UVICORN_HOST=0.0.0.0` and open port 8000 on the Zero's IP address.
 
 ## Connect a physical Pico
 
