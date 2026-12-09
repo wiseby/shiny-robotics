@@ -43,6 +43,14 @@ For the earlier motor 0 wiring on GP2/GP3, use `{"motors": [[2, 3], [4, 5]]}` an
 
 ### Deploy over USB
 
+The [alternate-pin example](pins.example.json) moves motor 0 forward from
+GP14 (physical pin 19) to GP13 (physical pin 17). See the
+[English and Swedish pinout table](pins.example.md) for all test connections.
+With the test wiring in
+place, copy it with
+`mpremote connect /dev/ttyACM0 fs cp firmware/pins.example.json :/pins.json`
+and reset the Pico.
+
 From the repository root, with the Pico connected over USB and running MicroPython:
 
 ```sh
