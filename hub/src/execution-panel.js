@@ -1,19 +1,19 @@
+import {t} from './i18n/index.js';
+
 const terminalStates = new Set(['completed', 'cancelled', 'failed']);
-const labels = {
-  accepted: 'Accepted', running: 'Running', waiting: 'Waiting on hub',
-  waiting_for_robot: 'Waiting for robot', stopping: 'Stopping…',
-  completed: 'Completed', cancelled: 'Cancelled', failed: 'Failed',
-};
+function status(value) {
+  return t(`execution.${value}`, {}, 'execution.unknown');
+}
 
 function errorText(error) {
   return [
-    `${error.code}: ${error.message}`,
-    error.step_path && `Hub step ${error.step_path}`,
-    error.robot_step_path && `Robot step ${error.robot_step_path}`,
+    t(`errors.${error.code}`, {}, 'errors.generic'),
+    error.step_path && t('execution.hubStep', {path: error.step_path}),
+    error.robot_step_path && t('execution.robotStep', {path: error.robot_step_path}),
   ].filter(Boolean).join(' · ');
 }
 
-export function setupExecutionPanel(updateMessages) {
+export function setupExecutionPanel(messages, setLanguageLocked) {
   const get = (id) => document.getElementById(id);
   const runButton = get('run-program');
   const stopButton = get('stop-program');
@@ -21,6 +21,10 @@ export function setupExecutionPanel(updateMessages) {
   let snapshot;
   let connected = false;
   let pending = false;
+  let changingRun = false;
+  let noticeKey;
+  let noticeError;
+  let reportedFailure;
   let reconcileNeeded = true;
   let timer;
 
@@ -29,21 +33,29 @@ export function setupExecutionPanel(updateMessages) {
     const active = run && !terminalStates.has(run.state);
     runButton.disabled = !program || !connected || pending || reconcileNeeded || Boolean(active);
     stopButton.disabled = !connected || pending || reconcileNeeded || !active || run.state === 'stopping';
-    get('zero-connection').textContent = connected ? 'Connected' : snapshot ? 'Disconnected (stale status)' : 'Disconnected';
-    get('pico-link').textContent = snapshot?.pico_link ?? 'unknown';
-    const state = run ? labels[run.state] ?? run.state : 'No run';
+    setLanguageLocked(Boolean(active) || changingRun);
+    get('zero-connection').textContent = status(connected ? 'connected' : snapshot ? 'stale' : 'disconnected');
+    get('pico-link').textContent = status(snapshot?.pico_link ?? 'unknown');
+    const state = status(run?.state ?? 'noRun');
     const stateNode = get('run-state');
     if (stateNode.textContent !== state) stateNode.textContent = state;
     get('run-position').textContent = run
       ? [run.program_id, run.run_id, run.step_path].filter(Boolean).join(' · ')
       : '';
     get('robot-execution').textContent = run?.robot_execution
-      ? `${run.robot_execution.execution_id} · ${run.robot_execution.state}`
-      : 'None';
+      ? `${run.robot_execution.execution_id} · ${status(run.robot_execution.state)}`
+      : status('none');
     const failure = run?.error ? errorText(run.error) : '';
     if (get('run-failure').textContent !== failure) get('run-failure').textContent = failure;
 
-    updateMessages(run);
+    const notice = noticeError ? errorText(noticeError) : noticeKey ? t(noticeKey) : '';
+    if (get('run-notice').textContent !== notice) get('run-notice').textContent = notice;
+
+    messages.update(run);
+    if (run?.error && reportedFailure !== run.run_id) {
+      reportedFailure = run.run_id;
+      messages.diagnostic(run.error);
+    }
   }
 
   async function request(path, options) {
@@ -92,18 +104,23 @@ export function setupExecutionPanel(updateMessages) {
     void perform(current);
   }
 
-  async function change(path, options, lostReplyMessage) {
-    const notice = get('run-notice');
-    notice.textContent = '';
+  async function change(path, options, lostReplyKey) {
+    changingRun = true;
+    noticeKey = noticeError = undefined;
+    render();
     try {
       const data = await request(path, {method: 'POST', ...options});
       if (data.error) {
-        notice.textContent = errorText(data.error);
+        noticeError = data.error;
+        messages.diagnostic(data.error);
         await current();
       }
-    } catch {
-      notice.textContent = lostReplyMessage;
+    } catch (error) {
+      noticeKey = lostReplyKey;
+      messages.diagnostic({code: error.name, message: error.message});
       await current();
+    } finally {
+      changingRun = false;
     }
   }
 
@@ -121,18 +138,18 @@ export function setupExecutionPanel(updateMessages) {
     const body = JSON.stringify(program);
     void perform(() => change('/api/runs', {
       headers: {'Content-Type': 'application/json'}, body,
-    }, 'Run reply was lost. Check current status before trying again.'));
+    }, 'execution.runReplyLost'));
   });
   stopButton.addEventListener('click', () => {
     if (stopButton.disabled) return;
     const id = encodeURIComponent(snapshot.run.run_id);
-    void perform(() => change(`/api/runs/${id}/stop`, {}, 'Stop reply was lost. Check current status.'));
+    void perform(() => change(`/api/runs/${id}/stop`, {}, 'execution.stopReplyLost'));
   });
 
   render();
   refresh();
-  return (nextProgram) => {
+  return {setProgram(nextProgram) {
     program = nextProgram;
     render();
-  };
+  }};
 }

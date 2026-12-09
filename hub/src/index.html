@@ -9,58 +9,66 @@
     <header class="toolbar">
       <h1>Shiny Robotics</h1>
       <details class="view-menu" id="view-menu">
-        <summary>View</summary>
+        <summary data-i18n="workspace.view">View</summary>
         <div class="view-options">
-          <label for="workspace-preset">Workspace preset</label>
+          <label for="workspace-preset" data-i18n="workspace.preset">Workspace preset</label>
           <select id="workspace-preset" autocomplete="off">
-            <option value="beginner">Beginner</option>
-            <option value="student">Student</option>
-            <option value="developer">Developer</option>
-            <option value="custom" disabled>Custom</option>
+            <option value="beginner" data-i18n="workspace.beginner">Beginner</option>
+            <option value="student" data-i18n="workspace.student">Student</option>
+            <option value="developer" data-i18n="workspace.developer">Developer</option>
+            <option value="custom" disabled data-i18n="workspace.custom">Custom</option>
           </select>
-          <div id="panel-controls" role="group" aria-label="Visible panels">
-            <label><input type="checkbox" aria-controls="run-drawer" autocomplete="off" checked /> Execution</label>
-            <label><input type="checkbox" aria-controls="messages-panel" autocomplete="off" /> Messages</label>
-            <label><input type="checkbox" aria-controls="generated-panel" autocomplete="off" /> Generated program</label>
+          <div id="panel-controls" role="group" aria-label="Visible panels" data-i18n-aria-label="workspace.visiblePanels">
+            <label><input type="checkbox" aria-controls="run-drawer" autocomplete="off" checked /> <span data-i18n="workspace.execution">Execution</span></label>
+            <label><input type="checkbox" aria-controls="messages-panel" autocomplete="off" /> <span data-i18n="workspace.messages">Messages</span></label>
+            <label><input type="checkbox" aria-controls="generated-panel" autocomplete="off" /> <span data-i18n="workspace.generated">Generated program</span></label>
           </div>
-          <button type="button" id="view-focus-mode" aria-pressed="false">Focus mode</button>
+          <button type="button" id="view-focus-mode" aria-pressed="false" data-i18n="workspace.focus">Focus mode</button>
         </div>
       </details>
-      <label for="program-id">Program ID</label>
+      <details class="view-menu">
+        <summary data-i18n="settings.title">Settings</summary>
+        <div class="view-options">
+          <label for="language" data-i18n="settings.language">Language</label>
+          <select id="language" autocomplete="off"></select>
+          <p id="language-error" role="alert" hidden></p>
+        </div>
+      </details>
+      <label for="program-id" data-i18n="workspace.programId">Program ID</label>
       <input id="program-id" value="my-first-program" />
       <span id="storage-status" role="status"></span>
       <button type="button" id="focus-mode" aria-pressed="false"
-              aria-keyshortcuts="Control+Shift+F" title="Toggle focus mode (Ctrl+Shift+F)">Focus mode</button>
+              aria-keyshortcuts="Control+Shift+F" title="Toggle focus mode (Ctrl+Shift+F)" data-i18n-title="workspace.focusShortcut" data-i18n="workspace.focus">Focus mode</button>
     </header>
     <main id="pageContainer">
-      <section class="workspace-panel" aria-label="Blockly workspace">
+      <section class="workspace-panel" aria-label="Blockly workspace" data-i18n-aria-label="workspace.blockly">
         <div id="blocklyDiv"></div>
       </section>
       <div class="splitter sidebar-splitter" role="separator" tabindex="0"
-           aria-orientation="vertical" aria-label="Program tools width" aria-controls="workspace-sidebar"></div>
-      <aside class="workspace-sidebar" id="workspace-sidebar" aria-label="Program tools">
+           aria-orientation="vertical" aria-label="Program tools width" data-i18n-aria-label="workspace.toolsWidth" aria-controls="workspace-sidebar"></div>
+      <aside class="workspace-sidebar" id="workspace-sidebar" aria-label="Program tools" data-i18n-aria-label="workspace.tools">
         <section class="panel" id="run-drawer" aria-labelledby="execution-heading">
-          <h2 id="execution-heading">Execution</h2>
+          <h2 id="execution-heading" data-i18n="workspace.execution">Execution</h2>
           <div class="run-actions">
-            <button type="button" id="run-program" disabled>Run program</button>
-            <button type="button" id="stop-program" disabled>Stop</button>
+            <button type="button" id="run-program" disabled data-i18n="execution.run">Run program</button>
+            <button type="button" id="stop-program" disabled data-i18n="execution.stop">Stop</button>
           </div>
           <dl>
-            <dt>Zero connection</dt><dd id="zero-connection"></dd>
-            <dt>Pico link</dt><dd id="pico-link"></dd>
-            <dt>Run state</dt><dd id="run-state" role="status"></dd>
-            <dt>Robot execution</dt><dd id="robot-execution"></dd>
+            <dt data-i18n="execution.zeroConnection">Zero connection</dt><dd id="zero-connection"></dd>
+            <dt data-i18n="execution.picoLink">Pico link</dt><dd id="pico-link"></dd>
+            <dt data-i18n="execution.runState">Run state</dt><dd id="run-state" role="status"></dd>
+            <dt data-i18n="execution.robotExecution">Robot execution</dt><dd id="robot-execution"></dd>
           </dl>
           <p id="run-position"></p>
           <p id="run-notice" role="status"></p>
           <p id="run-failure" role="alert"></p>
         </section>
         <section class="panel" id="generated-panel" aria-labelledby="program-heading" hidden>
-          <h2 id="program-heading">Generated program</h2>
-          <div class="json-actions" role="group" aria-label="JSON controls">
-            <button type="button" id="copy-program" disabled>Copy JSON</button>
-            <button type="button" id="expand-program" disabled>Expand all</button>
-            <button type="button" id="collapse-program" disabled>Collapse all</button>
+          <h2 id="program-heading" data-i18n="workspace.generated">Generated program</h2>
+          <div class="json-actions" role="group" aria-label="JSON controls" data-i18n-aria-label="json.controls">
+            <button type="button" id="copy-program" disabled data-i18n="json.copy">Copy JSON</button>
+            <button type="button" id="expand-program" disabled data-i18n="json.expand">Expand all</button>
+            <button type="button" id="collapse-program" disabled data-i18n="json.collapse">Collapse all</button>
           </div>
           <p id="copy-status" role="status"></p>
           <div id="program-errors" role="status"></div>
@@ -68,20 +76,20 @@
         </section>
       </aside>
       <div class="splitter messages-splitter" role="separator" tabindex="0"
-           aria-orientation="horizontal" aria-label="Messages height" aria-controls="messages-panel"></div>
+           aria-orientation="horizontal" aria-label="Messages height" data-i18n-aria-label="workspace.messagesHeight" aria-controls="messages-panel"></div>
       <section class="panel messages-panel" id="messages-panel" aria-labelledby="messages-heading" hidden>
         <div class="messages-toolbar">
-          <h2 id="messages-heading">Messages</h2>
-          <label for="message-filter">Filter</label>
+          <h2 id="messages-heading" data-i18n="workspace.messages">Messages</h2>
+          <label for="message-filter" data-i18n="messages.filter">Filter</label>
           <select id="message-filter">
-            <option value="all">All</option>
-            <option value="system">System</option>
-            <option value="debug">Debug</option>
-            <option value="error">Error</option>
+            <option value="all" data-i18n="messages.all">All</option>
+            <option value="system" data-i18n="messages.system">System</option>
+            <option value="debug" data-i18n="messages.debug">Debug</option>
+            <option value="error" data-i18n="messages.error">Error</option>
           </select>
-          <button type="button" id="clear-messages" disabled>Clear</button>
+          <button type="button" id="clear-messages" disabled data-i18n="messages.clear">Clear</button>
         </div>
-        <ul id="run-events" aria-label="Run events" tabindex="0"></ul>
+        <ul id="run-events" aria-label="Run events" data-i18n-aria-label="messages.events" tabindex="0"></ul>
       </section>
     </main>
   </body>

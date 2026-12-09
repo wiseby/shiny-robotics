@@ -1,11 +1,11 @@
 import * as Blockly from 'blockly';
 
 const value = (name) => ({type: 'input_value', name, check: 'HubValue'});
-const stack = (name, check = 'HubStep') => ({type: 'input_statement', name, check});
+const stack = (name, check = 'HubStep', tooltip) => ({type: 'input_statement', name, check});
 const field = (name, text) => ({type: 'field_input', name, text});
 const operator = (options) => ({type: 'field_dropdown', name: 'OP', options});
-const step = (type, message0, args0, check = 'HubStep') => ({
-  type, message0, args0, previousStatement: check, nextStatement: check,
+const step = (type, message0, args0, check = 'HubStep', tooltip) => ({
+  type, message0, args0, tooltip, previousStatement: check, nextStatement: check,
   colour: check === 'HubStep' ? 195 : 230,
 });
 const expression = (type, message0, args0) => ({
@@ -13,29 +13,29 @@ const expression = (type, message0, args0) => ({
 });
 
 export const blocks = Blockly.common.createBlockDefinitionsFromJsonArray([
-  step('hub_robot', 'Execute on robot %1', [stack('TASKS', 'RobotTask')]),
-  step('hub_wait', 'Wait %1 ms on hub', [value('DURATION')]),
-  step('hub_assign', 'Set variable %1 to %2', [field('NAME', 'speed'), value('VALUE')]),
-  step('hub_if', 'If %1 then %2 else %3', [value('CONDITION'), stack('THEN'), stack('ELSE')]),
-  step('hub_repeat', 'Repeat %1 times %2', [value('COUNT'), stack('BODY')]),
-  step('hub_while', 'While %1 %2', [value('CONDITION'), stack('BODY')]),
+  step('hub_robot', '%{BKY_SHINY_HUB_ROBOT}', [stack('TASKS', 'RobotTask')], 'HubStep', '%{BKY_SHINY_HUB_ROBOT_HELP}'),
+  step('hub_wait', '%{BKY_SHINY_HUB_WAIT}', [value('DURATION')], 'HubStep', '%{BKY_SHINY_HUB_WAIT_HELP}'),
+  step('hub_assign', '%{BKY_SHINY_HUB_ASSIGN}', [field('NAME', 'speed'), value('VALUE')], 'HubStep', '%{BKY_SHINY_HUB_ASSIGN_HELP}'),
+  step('hub_if', '%{BKY_SHINY_HUB_IF}', [value('CONDITION'), stack('THEN'), stack('ELSE')], 'HubStep', '%{BKY_SHINY_HUB_IF_HELP}'),
+  step('hub_repeat', '%{BKY_SHINY_HUB_REPEAT}', [value('COUNT'), stack('BODY')], 'HubStep', '%{BKY_SHINY_HUB_REPEAT_HELP}'),
+  step('hub_while', '%{BKY_SHINY_HUB_WHILE}', [value('CONDITION'), stack('BODY')], 'HubStep', '%{BKY_SHINY_HUB_WHILE_HELP}'),
   expression('hub_number', '%1', [{type: 'field_number', name: 'VALUE', value: 0}]),
-  expression('hub_boolean', '%1', [{type: 'field_dropdown', name: 'VALUE', options: [['true', 'true'], ['false', 'false']]}]),
-  expression('hub_text', 'Text %1', [field('VALUE', '')]),
-  expression('hub_variable', 'Variable %1', [field('NAME', 'speed')]),
+  expression('hub_boolean', '%1', [{type: 'field_dropdown', name: 'VALUE', options: [['%{BKY_SHINY_TRUE}', 'true'], ['%{BKY_SHINY_FALSE}', 'false']]}]),
+  expression('hub_text', '%{BKY_SHINY_TEXT}', [field('VALUE', '')]),
+  expression('hub_variable', '%{BKY_SHINY_VARIABLE}', [field('NAME', 'speed')]),
   expression('hub_arithmetic', '%1 %2 %3', [value('LEFT'), operator([
-    ['+', 'add'], ['−', 'sub'], ['×', 'mul'], ['÷', 'div'], ['mod', 'mod'],
+    ['+', 'add'], ['−', 'sub'], ['×', 'mul'], ['÷', 'div'], ['%{BKY_SHINY_MOD}', 'mod'],
   ]), value('RIGHT')]),
   expression('hub_compare', '%1 %2 %3', [value('LEFT'), operator([
     ['<', 'lt'], ['≤', 'lte'], ['>', 'gt'], ['≥', 'gte'], ['=', 'eq'], ['≠', 'ne'],
   ]), value('RIGHT')]),
   expression('hub_logic', '%1 %2 %3', [value('LEFT'), operator([
-    ['and', 'and'], ['or', 'or'],
+    ['%{BKY_SHINY_AND}', 'and'], ['%{BKY_SHINY_OR}', 'or'],
   ]), value('RIGHT')]),
-  expression('hub_not', 'not %1', [value('OPERAND')]),
-  step('robot_wait_value', 'Wait %1 ms on robot', [value('DURATION')], 'RobotStep'),
-  step('robot_motor_set_speed_value', 'Set motor %1 speed to %2%%', [value('MOTOR'), value('SPEED')], 'RobotStep'),
-  step('robot_motor_move_value', 'Motor %1 %2', [value('MOTOR'), operator([
-    ['forward', 'motor.forward'], ['backward', 'motor.backward'], ['stop', 'motor.stop'],
+  expression('hub_not', '%{BKY_SHINY_NOT}', [value('OPERAND')]),
+  step('robot_wait_value', '%{BKY_SHINY_WAIT_VALUE}', [value('DURATION')], 'RobotStep'),
+  step('robot_motor_set_speed_value', '%{BKY_SHINY_SPEED_VALUE}', [value('MOTOR'), value('SPEED')], 'RobotStep', '%{BKY_SHINY_SPEED_HELP}'),
+  step('robot_motor_move_value', '%{BKY_SHINY_MOVE_VALUE}', [value('MOTOR'), operator([
+    ['%{BKY_SHINY_FORWARD}', 'motor.forward'], ['%{BKY_SHINY_BACKWARD}', 'motor.backward'], ['%{BKY_SHINY_STOP}', 'motor.stop'],
   ])], 'RobotStep'),
 ]);

@@ -45,7 +45,7 @@ test('focus mode restores a saved custom layout without changing preferences', (
 
 test('clearing messages does not replay events on the next poll', (t) => {
   const get = openWorkspace(t);
-  const update = setupMessagesPanel();
+  const {update} = setupMessagesPanel();
   const accepted = {seq: 1, kind: 'accepted', message: 'Program accepted', timestamp: '2026-12-09T08:00:00Z'};
   update({run_id: 'first', events: [accepted]});
   assert.equal(get('run-events').querySelector('time').dateTime, accepted.timestamp);
@@ -59,7 +59,7 @@ test('clearing messages does not replay events on the next poll', (t) => {
 
 test('opening a collapsed JSON parent leaves its nested sections folded', (t) => {
   const get = openWorkspace(t);
-  const show = setupGeneratedProgram();
+  const {show} = setupGeneratedProgram();
   const editor = EditorView.findFromDOM(get('program-output').querySelector('.cm-editor'));
   try {
     const json = JSON.stringify({steps: [{op: 'wait', duration_ms: 1000}]}, null, 2);

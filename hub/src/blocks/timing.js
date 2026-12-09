@@ -3,7 +3,7 @@ import * as Blockly from 'blockly';
 export const blocks = Blockly.common.createBlockDefinitionsFromJsonArray([
   {
     type: 'robot_wait',
-    message0: 'Wait %1 seconds',
+    message0: '%{BKY_SHINY_WAIT}',
     args0: [{
       type: 'field_number',
       name: 'SECONDS',

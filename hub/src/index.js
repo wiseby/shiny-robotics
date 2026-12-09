@@ -14,21 +14,36 @@ import {workspaceToHubProgram} from './generators/hub-json.js';
 import {setupGeneratedProgram} from './generated-program.js';
 import {setupMessagesPanel} from './messages-panel.js';
 import {setupExecutionPanel} from './execution-panel.js';
+import {init, getLanguage, persistLanguage, t, translatePage} from './i18n/index.js';
+import {languages} from './i18n/languages.js';
+import {createWorkspace, restoreWorkspace, snapshotWorkspace} from './localized-workspace.js';
 import {setupWorkspaceSplitters} from './workspace-splitters.js';
 import {save, load} from './serialization.js';
-import {toolbox} from './toolbox.js';
 import {setupWorkspacePanels} from './workspace-panels.js';
 import {loadWorkspacePreferences, saveWorkspacePreferences} from './workspace-preferences.js';
 import './index.css';
 
+init();
+translatePage();
 Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks, ...hubBlocks});
 
-const workspace = Blockly.inject(document.getElementById('blocklyDiv'), {toolbox});
+const container = document.getElementById('blocklyDiv');
+let workspace = createWorkspace(container);
 const programId = document.getElementById('program-id');
 const feedback = document.getElementById('program-errors');
 const storageStatus = document.getElementById('storage-status');
-const showGeneratedProgram = setupGeneratedProgram();
-const setRunProgram = setupExecutionPanel(setupMessagesPanel());
+const language = document.getElementById('language');
+const languageError = document.getElementById('language-error');
+for (const [id, {name}] of languages) {
+  const option = new Option(name, id);
+  option.lang = id;
+  language.add(option);
+}
+language.value = getLanguage();
+
+const generated = setupGeneratedProgram();
+const messages = setupMessagesPanel();
+const execution = setupExecutionPanel(messages, (active) => { language.disabled = active; });
 const workspacePreferences = loadWorkspacePreferences();
 function updateWorkspacePreferences(changes) {
   Object.assign(workspacePreferences, changes);
@@ -37,40 +52,88 @@ function updateWorkspacePreferences(changes) {
 setupWorkspacePanels(workspacePreferences, updateWorkspacePreferences);
 setupWorkspaceSplitters(workspacePreferences, updateWorkspacePreferences);
 
+let storageStatusKey;
 try {
   programId.value = load(workspace) ?? programId.value;
 } catch {
-  storageStatus.textContent = 'The saved workspace could not be restored.';
+  storageStatusKey = 'workspace.restoreFailed';
+  renderStorageStatus();
 }
 updatePreview();
+workspace.addChangeListener(workspaceChanged);
+programId.addEventListener('input', update);
+new ResizeObserver(() => {
+  if (workspace) Blockly.svgResize(workspace);
+}).observe(container);
 
-workspace.addChangeListener((event) => {
+language.addEventListener('change', () => {
+  const previous = getLanguage();
+  const next = language.value;
+  language.value = previous;
+  if (language.disabled || !languages.has(next) || previous === next || workspace?.isDragging()) return;
+
+  languageError.hidden = true;
+  try {
+    const snapshot = snapshotWorkspace(workspace);
+    workspace.dispose();
+    workspace = null;
+    try {
+      workspace = restoreWorkspace(container, next, snapshot);
+    } catch (error) {
+      workspace = restoreWorkspace(container, previous, snapshot);
+      throw error;
+    } finally {
+      workspace?.addChangeListener(workspaceChanged);
+    }
+    persistLanguage();
+  } catch (error) {
+    console.error('Could not change language:', error);
+    languageError.textContent = t(workspace ? 'settings.switchFailed' : 'settings.restoreFailed');
+    languageError.hidden = false;
+  }
+  language.value = getLanguage();
+  translatePage();
+  renderStorageStatus();
+  generated.translate();
+  updatePreview();
+});
+
+function workspaceChanged(event) {
   const finishedDragging = event.type === Blockly.Events.BLOCK_DRAG && !event.isStart;
   if (workspace.isDragging() || (event.isUiEvent && !finishedDragging)) return;
   update();
-});
-programId.addEventListener('input', update);
-new ResizeObserver(() => Blockly.svgResize(workspace)).observe(document.getElementById('blocklyDiv'));
+}
+
+function renderStorageStatus() {
+  storageStatus.textContent = storageStatusKey ? t(storageStatusKey) : '';
+}
 
 function update() {
+  if (!workspace) return;
   try {
     save(workspace, programId.value);
-    storageStatus.textContent = '';
+    storageStatusKey = undefined;
   } catch {
-    storageStatus.textContent = 'The workspace could not be saved in this browser.';
+    storageStatusKey = 'workspace.saveFailed';
   }
+  renderStorageStatus();
   updatePreview();
 }
 
 function updatePreview() {
+  if (!workspace) {
+    generated.show('');
+    execution.setProgram(null);
+    return;
+  }
   try {
     const program = workspaceToHubProgram(workspace, programId.value);
     feedback.textContent = '';
-    showGeneratedProgram(JSON.stringify(program, null, 2));
-    setRunProgram(program);
+    generated.show(JSON.stringify(program, null, 2));
+    execution.setProgram(program);
   } catch (error) {
-    showGeneratedProgram('');
+    generated.show('');
     feedback.textContent = error.message;
-    setRunProgram(null);
+    execution.setProgram(null);
   }
 }
