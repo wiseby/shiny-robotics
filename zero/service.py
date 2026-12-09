@@ -5,6 +5,7 @@ import time
 from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from threading import Condition, Event, Thread
 from uuid import uuid4
 
@@ -38,6 +39,7 @@ class Run:
         self.events.append({
             "seq": self.event_sequence, "kind": kind, "message": message,
             "step_path": self.step_path,
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         })
 
     def snapshot(self):

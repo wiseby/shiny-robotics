@@ -40,7 +40,7 @@ All snapshot fields shown are required. `pico_link` is `unknown` before an excha
 
 HTTP errors have the shape `{"error":{"code":"INVALID_PROGRAM","message":"Expected an integer","step_path":"/steps/0/duration_ms","robot_step_path":null}}`. Runtime failures use the same error object in `run.error`. Both paths are nullable. The robot path, when available, points into the resolved robot program. HTTP error codes are `INVALID_JSON` (400), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID_PROGRAM` (422), `RUN_ACTIVE` (409), and `RUN_NOT_FOUND` (404). Runtime error codes include `UNDEFINED_VARIABLE`, `TYPE_ERROR`, `INVALID_VALUE`, `DIVISION_BY_ZERO`, `MISSING_RESULT`, `INVALID_RESULT`, `ROBOT_REJECTED`, `ROBOT_RUNTIME_ERROR`, `COMMUNICATION_TIMEOUT`, and `PROTOCOL_ERROR`.
 
-### Run states and drawer behavior
+### Run states and execution controls
 
 | State | Meaning and transitions |
 | --- | --- |
@@ -53,7 +53,7 @@ HTTP errors have the shape `{"error":{"code":"INVALID_PROGRAM","message":"Expect
 
 A runtime failure leads to `failed` after best-effort cleanup. A Stop accepted before a terminal transition takes the run through `stopping` to `cancelled`, including when remote cancellation cannot be confirmed. In that case the robot state is `unknown`. Status and terminal transitions are synchronized with Stop. After Stop is accepted the worker neither authorizes a new Start nor binds robot outputs. A Start already authorized for transmission is treated as possibly started and requires a remote Stop attempt.
 
-The Run drawer fetches current status on opening or reconnecting and polls about once per second while open. Browser polls read the Zero's snapshot without causing Pico requests. Display browser connection independently from Pico link status, label stale snapshots on browser disconnect, and show **Stopping…** while cancellation is pending. The server retains the latest 100 events for the run, with increasing `seq` values starting at 1. The drawer displays them keyed by run ID and sequence, keeping the terminal error visible. Event kinds are `accepted`, `container_started`, `container_finished`, `stop_requested`, `completed`, `cancelled`, and `failed`. Events are recorded on the Zero so short transitions can still appear after a poll. Block highlighting can follow when the generator supports mapping paths to blocks.
+The browser fetches current status on load or reconnect and polls about once per second. Browser polls read the Zero's snapshot without causing Pico requests. Display browser connection independently from Pico link status, label stale snapshots on browser disconnect, and show **Stopping…** while cancellation is pending. The server retains the latest 100 events for the run, with increasing `seq` values starting at 1. The Messages panel deduplicates events by run ID and sequence, and Execution keeps the terminal error visible. Event kinds are `accepted`, `container_started`, `container_finished`, `stop_requested`, `completed`, `cancelled`, and `failed`. Events are recorded on the Zero so short transitions can still appear after a poll. Newer Zero builds include an optional ISO 8601 UTC `timestamp` on each event. Block highlighting can follow when the generator supports mapping paths to blocks.
 
 ## Zero to Pico
 

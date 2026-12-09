@@ -25,33 +25,144 @@ h1, h2 {
 
 .toolbar input {
   font: inherit;
+  box-sizing: border-box;
   max-width: 100%;
 }
 
+.view-menu {
+  position: relative;
+  z-index: 1;
+}
+
+.view-options {
+  position: absolute;
+  inset-inline-start: 0;
+  min-width: max-content;
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  color: #172935;
+  background: #f7fafb;
+  border: 1px solid #cad7dc;
+  border-radius: 0.25rem;
+  box-shadow: 0 0.25rem 0.75rem #17293526;
+}
+
+.view-options label {
+  display: block;
+  padding: 0.25rem;
+  cursor: pointer;
+}
+
+#workspace-preset {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 0.5rem;
+  font: inherit;
+}
+
+#focus-mode {
+  margin-inline-start: auto;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #aebfc6;
+  border-radius: 0.25rem;
+}
+
+#focus-mode[aria-pressed="true"] {
+  color: #173642;
+  background: #e8f0f3;
+}
+
+#view-focus-mode {
+  margin-top: 0.5rem;
+  width: 100%;
+}
+
 #pageContainer {
-  display: flex;
+  display: grid;
+  grid-template-areas:
+    "workspace sidebar-splitter sidebar"
+    "messages-splitter sidebar-splitter sidebar"
+    "messages sidebar-splitter sidebar";
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   flex: 1;
   min-height: 0;
 }
 
-#blocklyDiv {
-  flex: 1;
-  min-width: 0;
+.workspace-panel {
+  grid-area: workspace;
+  position: relative;
 }
 
-#outputPane {
-  flex: 0 0 min(24rem, 38vw);
+#blocklyDiv {
+  position: absolute;
+  inset: 0;
+}
+
+.workspace-sidebar {
+  grid-area: sidebar;
+  width: var(--sidebar-size, min(24rem, 38vw));
   box-sizing: border-box;
+  min-width: 14rem;
+  max-width: 45vw;
   overflow: auto;
-  padding: 1rem;
-  border-inline-start: 1px solid #cad7dc;
+}
+
+.splitter {
+  display: grid;
+  place-items: center;
+  background: #e8f0f3;
+  touch-action: none;
+  user-select: none;
+}
+
+.splitter:has(+ [hidden]) {
+  display: none;
+}
+
+.splitter::after {
+  content: "";
+  width: 2rem;
+  height: 2px;
+  background: #576c76;
+}
+
+.splitter:hover,
+.splitter:focus-visible,
+.splitter.dragging {
+  background: #cad7dc;
+}
+
+.splitter:focus-visible {
+  outline: 2px solid #173642;
+  outline-offset: -2px;
+}
+
+.sidebar-splitter {
+  grid-area: sidebar-splitter;
+  width: 12px;
+  cursor: col-resize;
+}
+
+.sidebar-splitter::after {
+  width: 2px;
+  height: 2rem;
+}
+
+.messages-splitter {
+  grid-area: messages-splitter;
+  height: 12px;
+  cursor: row-resize;
+}
+
+.panel {
+  padding: 0.75rem 1rem;
   overflow-wrap: anywhere;
 }
 
 #run-drawer {
   border-bottom: 1px solid #cad7dc;
-  margin-bottom: 1rem;
-  padding-bottom: 0.75rem;
 }
 
 summary {
@@ -61,6 +172,7 @@ summary {
 
 .run-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.75rem;
 }
@@ -72,7 +184,7 @@ button {
 
 dl {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.25rem 0.75rem;
 }
 
@@ -80,19 +192,67 @@ dd {
   margin: 0;
 }
 
+.messages-panel {
+  grid-area: messages;
+  height: var(--messages-size, min(10rem, 24dvh));
+  box-sizing: border-box;
+  min-height: 6rem;
+  max-height: 42dvh;
+}
+
+.messages-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.messages-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+#message-filter {
+  font: inherit;
+}
+
 #run-events {
-  max-height: 12rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
   overflow: auto;
-  padding-inline-start: 2rem;
+  list-style: none;
+}
+
+#run-events li {
+  padding: 0.2rem 0;
+}
+
+#run-events time, .message-level {
+  margin-inline-end: 0.5rem;
+  color: #435862;
+}
+
+#run-events [data-level="error"] {
+  color: #9a321d;
+}
+
+.json-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
 }
 
 #program-output {
-  overflow: auto;
-  padding: 0.75rem;
+  border: 1px solid #cad7dc;
   background: #e8f0f3;
 }
 
-#program-output:empty,
+#program-output .cm-editor {
+  max-height: 45dvh;
+}
+
+#copy-status:empty,
 #run-drawer p:empty,
 #run-events:empty {
   display: none;
@@ -104,13 +264,31 @@ dd {
 
 @media (max-width: 650px) {
   #pageContainer {
-    flex-direction: column;
+    grid-template-areas: "workspace" "sidebar" "messages";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(16rem, 1fr) auto auto;
+    overflow: auto;
   }
 
-  #outputPane {
-    flex: 0 1 auto;
-    max-height: 45%;
-    border-inline-start: 0;
+  .workspace-sidebar {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    overflow: visible;
     border-top: 1px solid #cad7dc;
+  }
+
+  .splitter {
+    display: none;
+  }
+
+  .messages-panel {
+    height: auto;
+    max-height: none;
+    border-top: 1px solid #cad7dc;
+  }
+
+  #run-events {
+    max-height: 12rem;
   }
 }

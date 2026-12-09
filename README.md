@@ -14,7 +14,7 @@ Shiny Robotics is an educational robotics platform for children to assemble simp
 
 | Module | Responsibility |
 | --- | --- |
-| **Blockly interface** | Edits and saves the workspace, generates Hub Program JSON v1, and provides Run, Status, and Stop controls through the Run drawer. |
+| **Blockly interface** | Edits and saves the workspace, generates Hub Program JSON v1, and provides Run, Status, and Stop controls through the Execution panel. |
 | **Zero service** | Serves Blockly and exposes a FastAPI HTTP/JSON API. A dedicated interpreter thread runs one program at a time, evaluates hub logic, and manages the connection to the paired Pico. |
 | **Pico firmware** | Validates and executes Robot Program JSON v1, schedules local tasks and parallel branches, and controls motors through hardware drivers. |
 
@@ -28,7 +28,7 @@ Start Blockly and FastAPI with either the Pico simulator or a physical Pico conn
 
 The first integration milestone uses a Pico simulator. The simulator is a development component that implements the Pico's JSON Lines interface. It lets us exercise upload, start, status, and cancellation without connecting motors.
 
-The [Blockly starter](blockly-app/README.md) is available on main. The Zero service and simulator, Blockly Hub v1 interface, and Pico firmware are developed on separate branches.
+The [Blockly Hub editor](hub/README.md), Zero service, simulator, and Pico firmware are in this repository. The editor supports workspace presets, resizable panels, Focus Mode, and a foldable JSON preview.
 
 Physical deployment work includes nRF24L01+ radio framing, sensor and named result support, motor behavior at container boundaries, and a Pico-local watchdog. The firmware development workflow uses MicroPython and `mpremote` over USB serial.
 
