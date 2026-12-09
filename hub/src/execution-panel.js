@@ -31,6 +31,7 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
   let noticeKey;
   let noticeError;
   let reportedFailure;
+  let reportedControlError;
   let reconcileNeeded = true;
   let timer;
 
@@ -45,7 +46,9 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
     resetButton.disabled = !available || !snapshot?.robot_connected || !resettableStates.has(stateCode);
     setLanguageLocked(Boolean(active) || changingRun);
     get('zero-connection').textContent = status(connected ? 'connected' : snapshot ? 'stale' : 'disconnected');
-    get('pico-link').textContent = status(snapshot?.pico_link ?? 'unknown');
+    get('pico-link').textContent = status(
+      connected ? snapshot?.robot_connected ? 'ok' : snapshot?.pico_link === 'unknown' ? 'unknown' : 'unreachable' : 'unknown'
+    );
     const state = status(stateCode ?? 'unknown');
     const stateNode = get('run-state');
     if (stateNode.textContent !== state) stateNode.textContent = state;
@@ -55,13 +58,21 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
     get('robot-execution').textContent = run?.robot_execution
       ? `${run.robot_execution.execution_id} · ${status(run.robot_execution.state)}`
       : status('none');
-    const failure = run?.error ? errorText(run.error) : '';
+    const seconds = Math.floor((run?.elapsed_ms ?? 0) / 1000);
+    get('run-elapsed').textContent = [Math.floor(seconds / 60), seconds % 60]
+      .map(value => String(value).padStart(2, '0')).join(':');
+    const error = snapshot?.control_error ?? (stateCode === 'FAULT' ? run?.error : null);
+    const failure = error ? errorText(error) : '';
     if (get('run-failure').textContent !== failure) get('run-failure').textContent = failure;
 
     const notice = noticeError ? errorText(noticeError) : noticeKey ? t(noticeKey) : '';
     if (get('run-notice').textContent !== notice) get('run-notice').textContent = notice;
 
     messages.update(run);
+    const controlError = snapshot?.control_error;
+    const controlErrorKey = controlError && JSON.stringify(controlError);
+    if (controlErrorKey && controlErrorKey !== reportedControlError) messages.diagnostic(controlError);
+    reportedControlError = controlErrorKey;
     if (run?.error && reportedFailure !== run.run_id) {
       reportedFailure = run.run_id;
       messages.diagnostic(run.error);

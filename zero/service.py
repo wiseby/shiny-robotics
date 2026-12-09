@@ -44,6 +44,8 @@ class Run:
     stop: Event = field(default_factory=Event)
     events: deque = field(default_factory=lambda: deque(maxlen=100))
     event_sequence: int = 0
+    accepted_at: float = field(default_factory=time.monotonic)
+    finished_at: float | None = None
 
     def record(self, kind, message):
         self.event_sequence += 1
@@ -57,6 +59,7 @@ class Run:
         return {
             "run_id": self.run_id, "program_id": self.program["program_id"], "state": self.state,
             "step_path": self.step_path, "robot_execution": deepcopy(self.robot_execution),
+            "elapsed_ms": int(((self.finished_at or time.monotonic()) - self.accepted_at) * 1000),
             "error": deepcopy(self.error), "events": deepcopy(list(self.events)),
         }
 
@@ -186,6 +189,7 @@ class RunService:
             if self.execution_state in ACTIVE_EXECUTION_STATES:
                 self.run.stop.set()
                 self.run.state = "cancelled"
+                self.run.finished_at = time.monotonic()
                 self.run.record("estop", "Emergency stop requested")
             self.transition("ESTOP")
             self.control_operation = "estop"
@@ -287,6 +291,8 @@ class RunService:
                     error = ProgramError("STOP_TIMEOUT", exc.detail["message"], run.step_path).detail
 
         with self.condition:
+            if run.finished_at is None:
+                run.finished_at = time.monotonic()
             if self.execution_state == "ESTOP":
                 run.state = "cancelled"
             elif run.stop.is_set() and error is None:

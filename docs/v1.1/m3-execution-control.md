@@ -100,7 +100,14 @@ connection, and safety state. Emergency stop remains in the toolbar in all
 workspace layouts, including Focus Mode. It sends its request immediately,
 even while a status poll or another control request is in flight.
 
+## M3.7 — Status synchronization
+
+The browser retrieves the current hub snapshot on reload and reconnect.
+Elapsed time is measured by the hub and freezes at termination. A lost
+browser connection hides the Pico connection claim and disables controls
+that require a current snapshot. Status and event labels use the selected
+language. The message terminal retains diagnostic codes and details.
+
 ## Remaining implementation
- M3.7 adds diagnostics and browser status synchronization. M3.8
-verifies the complete lifecycle, including communication loss and recovery,
-in simulation and on physical hardware.
+
+M3.8 verifies the complete lifecycle in simulation and on physical hardware.

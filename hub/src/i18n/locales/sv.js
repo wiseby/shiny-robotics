@@ -27,6 +27,7 @@ export default {
     restoreFailed: "Det gick inte att byta språk eller återställa arbetsytan. Ladda om sidan för att öppna den senast sparade arbetsytan.",
   },
   execution: {
+    elapsed: "Förfluten tid",
     reset: "Återställ",
     estop: "Nödstopp",
     IDLE: "Redo",
@@ -83,6 +84,13 @@ export default {
     folded: "ihopfälld kod",
   },
   messages: {
+    events: {
+      accepted: "Programmet godkänt",
+      stop_requested: "Stopp begärt",
+      cancelled: "Körningen avbröts",
+      completed: "Körningen slutfördes",
+      estop: "Nödstopp begärt",
+    },
     filter: "Filter",
     all: "Alla",
     system: "System",
@@ -143,6 +151,13 @@ export default {
     WAIT: "Vänta %1 sekunder",
   },
   errors: {
+    ROBOT_UNAVAILABLE: "Robotanslutningen är otillgänglig.",
+    COMM_TIMEOUT: "Tidsgränsen för robotanslutningen överskreds.",
+    STOP_TIMEOUT: "Det gick inte att bekräfta att motorerna stannade.",
+    ESTOP_ACTIVE: "Nödstopp är aktiverat.",
+    RESET_REQUIRED: "Återställning krävs innan du kan köra igen.",
+    RESET_FAILED: "Det gick inte att bekräfta återställningen.",
+    SESSION_INVALID: "Körningssessionen är ogiltig.",
     UNDEFINED_VARIABLE: "Programmet använder en variabel innan den har fått ett värde.",
     TYPE_ERROR: "Ett block fick fel typ av värde.",
     DIVISION_BY_ZERO: "Programmet försökte dela med noll.",

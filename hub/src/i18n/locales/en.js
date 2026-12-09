@@ -27,6 +27,7 @@ export default {
     restoreFailed: "The language could not be changed and the workspace could not be restored. Reload to open your last saved workspace.",
   },
   execution: {
+    elapsed: "Elapsed time",
     reset: "Reset",
     estop: "Emergency stop",
     IDLE: "Ready",
@@ -83,6 +84,13 @@ export default {
     folded: "folded code",
   },
   messages: {
+    events: {
+      accepted: "Program accepted",
+      stop_requested: "Stop requested",
+      cancelled: "Run cancelled",
+      completed: "Run completed",
+      estop: "Emergency stop requested",
+    },
     filter: "Filter",
     all: "All",
     system: "System",
@@ -143,6 +151,13 @@ export default {
     WAIT: "Wait %1 seconds",
   },
   errors: {
+    ROBOT_UNAVAILABLE: "Robot connection is unavailable.",
+    COMM_TIMEOUT: "Communication watchdog timed out.",
+    STOP_TIMEOUT: "Actuator shutdown could not be confirmed.",
+    ESTOP_ACTIVE: "Emergency stop is active.",
+    RESET_REQUIRED: "Reset is required before running again.",
+    RESET_FAILED: "Reset could not be confirmed.",
+    SESSION_INVALID: "The execution session is invalid.",
     UNDEFINED_VARIABLE: "The program uses a variable before giving it a value.",
     TYPE_ERROR: "A block received the wrong kind of value.",
     DIVISION_BY_ZERO: "The program tried to divide by zero.",
