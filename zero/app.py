@@ -17,7 +17,8 @@ from .service import RunService
 MAX_PROGRAM_BYTES = 256 * 1024
 ERROR_STATUS = {
     "INVALID_JSON": 400, "UNSUPPORTED_MEDIA_TYPE": 415, "INVALID_PROGRAM": 422,
-    "RUN_ACTIVE": 409, "RUN_NOT_FOUND": 404,
+    "RUN_ACTIVE": 409, "RUN_NOT_FOUND": 404, "RESET_REQUIRED": 409,
+    "ESTOP_ACTIVE": 409, "RESET_FAILED": 409, "ROBOT_UNAVAILABLE": 503,
 }
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,6 +100,14 @@ def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
     def stop_run(run_id: str, request: Request):
         status, snapshot = request.app.state.runs.stop_run(run_id)
         return JSONResponse(snapshot, status_code=status)
+
+    @app.post("/api/execution/estop", status_code=202)
+    def emergency_stop(request: Request):
+        return request.app.state.runs.emergency_stop()
+
+    @app.post("/api/execution/reset", status_code=202)
+    def reset(request: Request):
+        return request.app.state.runs.reset()
 
     if (dist / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dist, html=True), name="blockly")

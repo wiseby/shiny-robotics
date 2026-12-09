@@ -77,10 +77,16 @@ confirmation before reporting completion or successful cancellation. A
 failed confirmation during normal completion or Stop enters `FAULT`. The
 Pico cancels queued work and clears outputs and stored motor speeds.
 
+## M3.4 — Emergency stop and reset
+
+The hub immediately latches `ESTOP` and cancels interpreter work. The
+interpreter worker prioritizes the Pico E-stop request over further program
+commands. The Pico clears outputs and blocks upload and Start until Reset.
+Reset requires a verified link and a successful Pico acknowledgment.
+
 ## Remaining implementation
 
-M3.4 adds Pico safety latching
-and explicit reset. M3.5 adds heartbeat supervision. M3.6 and M3.7 add the
+M3.5 adds heartbeat supervision. M3.6 and M3.7 add the
 localized controls, diagnostics, and browser status synchronization. M3.8
 verifies the complete lifecycle, including communication loss and recovery,
 in simulation and on physical hardware.

@@ -31,6 +31,7 @@ class Pico:
         self.clock = clock
         self.execution_id = 0
         self.run_id = None
+        self.safety_latch = None
         self.program = None
         self.state = None
         self.error = None
@@ -74,16 +75,16 @@ class Pico:
         execution_id = request["execution_id"]
         op = request.get("op")
         version = request.get("version")
-        if execution_id == 0 and type(version) is int and version == 1 and op == "shutdown":
-            if self.state in ("ready", "running", None):
-                self.state = "cancelled"
-            self.queue = None
-            self.stop_outputs(clear_speed=True, confirm=True)
-            return
+        if execution_id == 0 and type(version) is int and version == 1:
+            if op in ("shutdown", "estop", "reset"):
+                self.control(op)
+                return
         if execution_id <= 0 or type(version) is not int or op not in ("upload", "start", "status", "stop"):
             raise ProtocolError("INVALID_REQUEST", "Expected a v1 command and positive execution ID")
         if version != 1:
             raise ProtocolError("UNSUPPORTED_VERSION", "Expected protocol version 1")
+        if self.safety_latch and op in ("upload", "start"):
+            raise ProtocolError(self.safety_latch, "Pico safety latch requires reset")
         run_id = request.get("run_id")
         if "run_id" in request and (
             not isinstance(run_id, str) or len(run_id) != 32
@@ -150,6 +151,16 @@ class Pico:
         else:
             self.motors[step["motor"]].command(step)
         self.queue.append(context)
+
+    def control(self, op):
+        if op == "estop":
+            self.safety_latch = "ESTOP_ACTIVE"
+        if self.state in ("ready", "running", None):
+            self.state = "cancelled"
+        self.queue = None
+        self.stop_outputs(clear_speed=True, confirm=True)
+        if op == "reset":
+            self.safety_latch = None
 
     def advance(self):
         if self.state != "running":

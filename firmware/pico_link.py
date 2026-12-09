@@ -39,6 +39,8 @@ class PicoLink:
                 "ok": True, "state": state, "error": self.pico.error,
                 "results": {} if state == "completed" else None,
             })
+        if execution_id == 0:
+            response["safety_latch"] = self.pico.safety_latch
         return (json.dumps(response) + "\n").encode("utf-8")
 
     def feed(self, chunk):

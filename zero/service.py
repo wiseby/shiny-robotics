@@ -18,13 +18,13 @@ from .programs import (
 LOGGER = logging.getLogger(__name__)
 
 EXECUTION_TRANSITIONS = {
-    "IDLE": {"PREPARING"},
+    "IDLE": {"PREPARING", "FAULT"},
     "PREPARING": {"RUNNING", "STOPPING", "FAULT"},
     "RUNNING": {"STOPPING", "COMPLETED", "FAULT"},
     "STOPPING": {"IDLE", "FAULT"},
-    "COMPLETED": {"PREPARING"},
-    # Keep v1 fault recovery available until explicit Reset is implemented.
-    "FAULT": {"PREPARING"},
+    "COMPLETED": {"PREPARING", "FAULT"},
+    "FAULT": {"IDLE"},
+    "ESTOP": {"IDLE"},
 }
 ACTIVE_EXECUTION_STATES = {"PREPARING", "RUNNING", "STOPPING"}
 
@@ -72,6 +72,10 @@ class RunService:
         self.run = None
         self.execution_state = "IDLE"
         self.pico_link = "unknown"
+        self.safety_latch = None
+        self.control_operation = None
+        self.control_error = None
+        self.request_prefix = uuid4().hex
         self.execution_id = 0
         self.request_id = 0
         self.closing = False
@@ -93,11 +97,14 @@ class RunService:
             return {
                 "execution_state": self.execution_state, "pico_link": self.pico_link,
                 "run": self.run.snapshot() if self.run else None,
+                "safety_latch": self.safety_latch,
+                "control_pending": self.control_operation is not None,
+                "control_error": deepcopy(self.control_error),
             }
 
     def transition(self, state):
         # Callers hold the condition so lifecycle and run snapshots agree.
-        if state not in EXECUTION_TRANSITIONS[self.execution_state]:
+        if state != "ESTOP" and state not in EXECUTION_TRANSITIONS[self.execution_state]:
             raise RuntimeError(f"Invalid execution transition {self.execution_state} -> {state}")
         self.execution_state = state
 
@@ -107,6 +114,11 @@ class RunService:
         with self.condition:
             if self.closing or self.execution_state in ACTIVE_EXECUTION_STATES:
                 raise ProgramError("RUN_ACTIVE", "The interpreter is already occupied")
+            if self.execution_state in ("FAULT", "ESTOP"):
+                raise ProgramError(
+                    "ESTOP_ACTIVE" if self.execution_state == "ESTOP" else "RESET_REQUIRED",
+                    "Reset is required before starting another run",
+                )
             self.run = Run(program)
             self.transition("PREPARING")
             self.run.record("accepted", "Program accepted")
@@ -123,6 +135,47 @@ class RunService:
             self.request_stop(run)
             return 202, self.snapshot()
 
+    def emergency_stop(self):
+        with self.condition:
+            if self.execution_state in ACTIVE_EXECUTION_STATES:
+                self.run.stop.set()
+                self.run.state = "cancelled"
+                self.run.record("estop", "Emergency stop requested")
+            self.transition("ESTOP")
+            self.control_operation = "estop"
+            self.control_error = None
+            self.condition.notify()
+            return self.snapshot()
+
+    def reset(self):
+        with self.condition:
+            if self.execution_state not in ("FAULT", "ESTOP") or self.control_operation:
+                raise ProgramError("RESET_FAILED", "Reset is unavailable in the current state")
+            if self.pico_link != "ok":
+                raise ProgramError("ROBOT_UNAVAILABLE", "Robot connection is not verified")
+            self.control_operation = "reset"
+            self.control_error = None
+            self.condition.notify()
+            return self.snapshot()
+
+    def perform_control(self, operation):
+        error = None
+        try:
+            response = self.request(None, operation, cleanup=True, system=True)
+            expected = "ESTOP_ACTIVE" if operation == "estop" else None
+            if response["safety_latch"] != expected:
+                raise ProgramError("PROTOCOL_ERROR", "Robot returned an unexpected safety latch")
+        except ProgramError as exc:
+            code = "RESET_FAILED" if operation == "reset" else exc.detail["code"]
+            error = ProgramError(code, exc.detail["message"]).detail
+        with self.condition:
+            if self.control_operation != operation:
+                return
+            self.control_operation = None
+            self.control_error = error
+            if operation == "reset" and error is None:
+                self.transition("IDLE")
+
     def request_stop(self, run):
         if not run.stop.is_set():
             self.transition("STOPPING")
@@ -134,12 +187,17 @@ class RunService:
         while True:
             with self.condition:
                 self.condition.wait_for(
-                    lambda: self.closing or self.execution_state in ACTIVE_EXECUTION_STATES
+                    lambda: self.closing or self.control_operation
+                    or self.execution_state in ACTIVE_EXECUTION_STATES
                 )
+                operation = self.control_operation
                 run = self.run
-                if self.closing and self.execution_state not in ACTIVE_EXECUTION_STATES:
+                if not operation and self.closing and self.execution_state not in ACTIVE_EXECUTION_STATES:
                     return
-            self.execute(run)
+            if operation:
+                self.perform_control(operation)
+            else:
+                self.execute(run)
 
     def update(self, run, state, *, path=None):
         with self.condition:
@@ -169,14 +227,19 @@ class RunService:
             LOGGER.exception("Unexpected interpreter failure")
             error = ProgramError("INTERNAL_ERROR", "Interpreter failed unexpectedly", run.step_path).detail
 
-        try:
-            self.stop_robot(run)
-        except ProgramError as exc:
-            if error is None or run.stop.is_set():
-                error = ProgramError("STOP_TIMEOUT", exc.detail["message"], run.step_path).detail
+        with self.condition:
+            emergency = self.execution_state == "ESTOP"
+        if not emergency:
+            try:
+                self.stop_robot(run)
+            except ProgramError as exc:
+                if error is None or run.stop.is_set():
+                    error = ProgramError("STOP_TIMEOUT", exc.detail["message"], run.step_path).detail
 
         with self.condition:
-            if run.stop.is_set() and error is None:
+            if self.execution_state == "ESTOP":
+                run.state = "cancelled"
+            elif run.stop.is_set() and error is None:
                 self.transition("IDLE")
                 run.state = "cancelled"
                 run.record("cancelled", "Run cancelled")
@@ -299,16 +362,18 @@ class RunService:
     def observe(self, run, link, state=None):
         with self.condition:
             self.pico_link = link
-            if state is not None and run.robot_execution is not None:
+            if state is not None and run is not None and run.robot_execution is not None:
                 run.robot_execution["state"] = state
 
     def request(self, run, op, *, cleanup=False, announce_start=False, system=False, **fields):
         self.request_id += 1
-        request_id = str(self.request_id)
+        request_id = f"{self.request_prefix}-{self.request_id}"
         execution_id = 0 if system else run.robot_execution["execution_id"]
+        run_id = run.run_id if run else None
+        path = run.step_path if run else None
         line = encode_line({
             "version": 1, "request_id": request_id, "execution_id": execution_id,
-            "run_id": run.run_id, "op": op, **fields,
+            **({"run_id": run_id} if run_id else {}), "op": op, **fields,
         })
         attempts = 1 if op == "start" else self.retries + 1
         for _ in range(attempts):
@@ -324,18 +389,18 @@ class RunService:
                     response = decode_line(reply)
                     if (response.get("request_id") != request_id
                             or response.get("execution_id") != execution_id
-                            or response.get("run_id") != run.run_id):
+                            or response.get("run_id") != run_id):
                         continue
-                    return self.accept_response(run, response)
+                    return self.accept_response(run, response, path)
             except (TimeoutError, OSError):
                 pass
             except (ValueError, RecursionError) as exc:
                 self.observe(run, "unreachable", "unknown")
-                raise ProgramError("PROTOCOL_ERROR", "Invalid robot response", run.step_path) from exc
+                raise ProgramError("PROTOCOL_ERROR", "Invalid robot response", path) from exc
         self.observe(run, "unreachable", "unknown")
-        raise ProgramError("COMMUNICATION_TIMEOUT", f"Robot did not answer {op}", run.step_path)
+        raise ProgramError("COMMUNICATION_TIMEOUT", f"Robot did not answer {op}", path)
 
-    def accept_response(self, run, response):
+    def accept_response(self, run, response, path):
         state = response.get("state")
         ok = response.get("ok")
         failure = response.get("error")
@@ -345,11 +410,17 @@ class RunService:
             and isinstance(failure.get("message"), str) and "step_path" in failure
             and (failure["step_path"] is None or isinstance(failure["step_path"], str))
         )
+        if response["execution_id"] == 0:
+            if "safety_latch" not in response or response["safety_latch"] not in (None, "ESTOP_ACTIVE", "COMM_TIMEOUT"):
+                self.observe(run, "unreachable", "unknown")
+                raise ProgramError("PROTOCOL_ERROR", "Invalid robot safety status", path)
+            with self.condition:
+                self.safety_latch = response["safety_latch"]
         if type(response.get("version")) is int and response["version"] == 1 and type(response["execution_id"]) is int:
             if ok is False and valid_error:
                 self.observe(run, "ok")
                 raise ProgramError("ROBOT_REJECTED", f"{failure['code']}: {failure['message']}",
-                                   run.step_path, failure["step_path"])
+                                   path, failure["step_path"])
             if (ok is True and isinstance(state, str) and state in ROBOT_STATES
                     and {"results", "error"} <= response.keys()
                     and (valid_error if state == "failed" else failure is None)
@@ -358,4 +429,4 @@ class RunService:
                 return response
 
         self.observe(run, "unreachable", "unknown")
-        raise ProgramError("PROTOCOL_ERROR", "Invalid correlated robot response", run.step_path)
+        raise ProgramError("PROTOCOL_ERROR", "Invalid correlated robot response", path)

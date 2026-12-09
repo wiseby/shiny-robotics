@@ -149,3 +149,9 @@ M3.3 adds the `shutdown` operation at execution ID zero. It cancels the
 retained container and clears all actuator outputs and stored motor speeds.
 A terminal success response confirms the Pico processed shutdown. The hub
 uses this operation before publishing completion or successful cancellation.
+
+M3.4 adds `estop` and `reset` at execution ID zero. System replies include
+`safety_latch`. E-stop returns `ESTOP_ACTIVE` and inhibits uploads and Start.
+Reset clears the latch after successful output shutdown. HTTP clients use
+`POST /api/execution/estop` and `POST /api/execution/reset` and observe
+confirmation through the current run snapshot.

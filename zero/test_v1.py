@@ -78,10 +78,29 @@ class RunTests(unittest.TestCase):
                 self.assertEqual(client.get("/bundle.js").text, "/* Blockly bundle */")
                 self.assertIsNone(client.get("/api/runs/current").json()["run"])
 
+    def test_estop_latches_and_reset_allows_new_run(self):
+        client = self.client()
+        program = hub_program({"op": "wait", "duration_ms": 100_000})
+        self.assertEqual(client.post("/api/runs", json=program).status_code, 202)
+        self.await_state(client, "waiting")
+        response = client.post("/api/execution/estop")
+        self.assertEqual(response.json()["execution_state"], "ESTOP")
+        self.assertEqual(client.post("/api/runs", json=program).status_code, 409)
+        deadline = time.monotonic() + 2
+        while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        snapshot = client.get("/api/runs/current").json()
+        self.assertEqual(snapshot["safety_latch"], "ESTOP_ACTIVE")
+        self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+        while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "IDLE")
+
     def test_api_errors_and_stop(self):
         client = self.client()
         self.assertEqual(client.get("/api/runs/current").json(), {
             "execution_state": "IDLE", "pico_link": "unknown", "run": None,
+            "safety_latch": None, "control_pending": False, "control_error": None,
         })
         self.assertEqual(client.post("/api/runs", content="{}").status_code, 415)
         self.assertEqual(client.post("/api/runs", content="{", headers={"Content-Type": "application/json"}).status_code, 400)
@@ -203,6 +222,11 @@ class RunTests(unittest.TestCase):
         error = self.await_state(client, "failed")["run"]["error"]
         self.assertEqual(error["code"], "MISSING_RESULT")
         self.assertEqual(error["step_path"], "/steps/0/outputs/distance")
+
+        self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+        deadline = time.monotonic() + 2
+        while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
 
         step = container({"op": "motor.set_speed", "motor": 0, "speed": {"var": "speed"}})
         client.post("/api/runs", json=hub_program(step))
