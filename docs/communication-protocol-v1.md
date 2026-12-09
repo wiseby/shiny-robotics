@@ -59,6 +59,14 @@ The browser fetches current status on load or reconnect and polls about once per
 
 Use UTF-8 JSON Lines, one JSON object per line terminated with LF. Accept CRLF on input. Request and response messages contain integer `version: 1`, a non-empty string `request_id`, and a positive integer `execution_id`. The Zero sends one logical request at a time and assigns increasing execution IDs for its connection to the simulator. Retransmitting the same logical request reuses its request ID and payload. The simulator echoes both IDs in every response. The Zero ignores late responses for other requests.
 
+Starting in v1.1 M3.2, the Zero also sends `run_id` as a 32-character
+lowercase hexadecimal UUID on each container request. The Pico echoes the run
+ID in the response and binds it to the execution ID at upload. Both IDs must
+match on subsequent commands. Mismatched runs and Start after cancellation
+return `SESSION_INVALID` for tagged invocations. The Zero correlates replies
+using all three identifiers. Existing untagged examples apply to v1 clients and
+untagged invocations.
+
 | Request `op` | Extra request fields | Behavior |
 | --- | --- | --- |
 | `upload` | `program` | Validate a complete, concrete Robot Program JSON document. Hold the accepted program in memory and return `ready`. Reject replacement while an invocation is running. |
@@ -136,3 +144,19 @@ On completion, the Zero validates any required bindings, records `container_fini
 ## Deferred hardware work
 
 nRF24L01+ framing, automatic reconnect and restart behavior, sensor operations and named result production, motor state at container boundaries, and a Pico-local communication-loss watchdog remain open.
+
+M3.3 adds the `shutdown` operation at execution ID zero. It cancels the
+retained container and clears all actuator outputs and stored motor speeds.
+A terminal success response confirms the Pico processed shutdown. The hub
+uses this operation before publishing completion or successful cancellation.
+
+M3.4 adds `estop` and `reset` at execution ID zero. System replies include
+`safety_latch`. E-stop returns `ESTOP_ACTIVE` and inhibits uploads and Start.
+Reset clears the latch after successful output shutdown. HTTP clients use
+`POST /api/execution/estop` and `POST /api/execution/reset` and observe
+confirmation through the current run snapshot.
+
+M3.5 adds `heartbeat` at execution ID zero. System replies include
+`retained_execution_id` so the Zero can resume allocation above the Pico's
+retained container ID after a hub restart. The heartbeat is independent of
+any run. The Pico requires a recent heartbeat before clearing a safety latch.

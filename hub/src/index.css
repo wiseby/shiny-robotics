@@ -73,6 +73,20 @@ h1, h2 {
   background: #e8f0f3;
 }
 
+#emergency-stop {
+  padding: 0.4rem 0.65rem;
+  color: white;
+  background: #a41925;
+  border: 1px solid #ffc3c8;
+  border-radius: 0.25rem;
+  font: inherit;
+  font-weight: 700;
+}
+
+#emergency-stop:hover {
+  background: #82141d;
+}
+
 #view-focus-mode {
   margin-top: 0.5rem;
   width: 100%;

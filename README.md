@@ -30,7 +30,7 @@ The first integration milestone uses a Pico simulator. The simulator is a develo
 
 The [Blockly Hub editor](hub/README.md), Zero service, simulator, and Pico firmware are in this repository. The editor supports workspace presets, resizable panels, Focus Mode, and a foldable JSON preview.
 
-Physical deployment work includes nRF24L01+ radio framing, sensor and named result support, motor behavior at container boundaries, and a Pico-local watchdog. The firmware development workflow uses MicroPython and `mpremote` over USB serial.
+Physical deployment work includes nRF24L01+ radio framing and sensor and named result support. The firmware development workflow uses MicroPython and `mpremote` over USB serial.
 
 ## Specifications
 

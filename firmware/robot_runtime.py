@@ -26,27 +26,38 @@ class Context:
 
 
 class Pico:
-    def __init__(self, motors, clock):
+    def __init__(self, motors, clock, *, watchdog_ms=None):
         self.motors = motors
         self.clock = clock
         self.execution_id = 0
+        self.run_id = None
+        self.safety_latch = None
+        self.watchdog_ms = watchdog_ms
+        self.last_heartbeat = self.clock.ticks_ms()
         self.program = None
         self.state = None
         self.error = None
         self.queue = None
 
-    def stop_outputs(self):
+    def stop_outputs(self, *, clear_speed=False, confirm=False):
+        failed = False
         for motor in self.motors.values():
             try:
+                if clear_speed:
+                    motor.speed = 0
                 motor.command({"op": "motor.stop"})
             except Exception:
                 # A driver failure must not prevent stopping the other motors.
-                pass
+                failed = True
+        if failed and confirm:
+            raise ProtocolError("SHUTDOWN_FAILED", "Could not stop every motor output")
 
-    def upload(self, execution_id, program):
+    def upload(self, execution_id, run_id, program):
         if execution_id < self.execution_id:
             raise ProtocolError("UNKNOWN_EXECUTION", "Execution ID is older than the retained invocation")
         if execution_id == self.execution_id:
+            if run_id != self.run_id:
+                raise ProtocolError("SESSION_INVALID", "Execution ID belongs to another run")
             check_json(program)
             if not same_json(program, self.program):
                 raise ProtocolError("EXECUTION_CONFLICT", "Execution ID already has a different program")
@@ -57,6 +68,7 @@ class Pico:
         capacity = validate_program(program, self.motors)
         self.capacity = capacity
         self.execution_id = execution_id
+        self.run_id = run_id
         self.program = program
         self.state = "ready"
         self.error = None
@@ -65,25 +77,46 @@ class Pico:
         execution_id = request["execution_id"]
         op = request.get("op")
         version = request.get("version")
+        if execution_id == 0 and type(version) is int and version == 1:
+            if op == "heartbeat":
+                self.last_heartbeat = self.clock.ticks_ms()
+                return
+            if op in ("shutdown", "estop", "reset"):
+                self.control(op)
+                return
         if execution_id <= 0 or type(version) is not int or op not in ("upload", "start", "status", "stop"):
             raise ProtocolError("INVALID_REQUEST", "Expected a v1 command and positive execution ID")
         if version != 1:
             raise ProtocolError("UNSUPPORTED_VERSION", "Expected protocol version 1")
+        if self.safety_latch and op in ("upload", "start"):
+            raise ProtocolError(self.safety_latch, "Pico safety latch requires reset")
+        run_id = request.get("run_id")
+        if "run_id" in request and (
+            not isinstance(run_id, str) or len(run_id) != 32
+            or any(character not in "0123456789abcdef" for character in run_id)
+        ):
+            raise ProtocolError("INVALID_REQUEST", "Expected a lowercase UUID hex run ID")
         if op == "upload":
-            self.upload(execution_id, request.get("program"))
+            self.upload(execution_id, run_id, request.get("program"))
             return
         if execution_id != self.execution_id:
             raise ProtocolError("UNKNOWN_EXECUTION", "Execution ID is not retained")
+        if run_id != self.run_id:
+            raise ProtocolError("SESSION_INVALID", "Execution ID belongs to another run")
+        if run_id is not None and op == "start" and self.state == "cancelled":
+            raise ProtocolError("SESSION_INVALID", "Execution was cancelled")
         if op == "start" and self.state == "ready":
             queue = deque((), self.capacity)
             for index, task in enumerate(self.program["tasks"]):
                 queue.append(Context(task["steps"], f"/tasks/{index}/steps", task["id"]))
             self.queue = queue
             self.state = "running"
-        elif op == "stop" and self.state in ("ready", "running"):
-            self.queue = None
-            self.state = "cancelled"
-            self.stop_outputs()
+        elif op == "stop":
+            if self.state in ("ready", "running"):
+                self.queue = None
+                self.state = "cancelled"
+            if run_id is not None or self.state == "cancelled":
+                self.stop_outputs(clear_speed=run_id is not None, confirm=True)
 
     def advance_context(self, context):
         if context.deadline is not None:
@@ -124,7 +157,34 @@ class Pico:
             self.motors[step["motor"]].command(step)
         self.queue.append(context)
 
+    def heartbeat_expired(self):
+        return self.watchdog_ms is not None and (
+            self.clock.ticks_diff(self.clock.ticks_ms(), self.last_heartbeat) >= self.watchdog_ms
+        )
+
+    def check_watchdog(self):
+        if self.safety_latch or not self.heartbeat_expired():
+            return
+        self.safety_latch = "COMM_TIMEOUT"
+        try:
+            self.control("shutdown")
+        except ProtocolError:
+            pass  # The latch still inhibits commands. A reset must retry shutdown.
+
+    def control(self, op):
+        if op == "reset" and self.heartbeat_expired():
+            raise ProtocolError("RESET_FAILED", "A recent heartbeat is required")
+        if op == "estop":
+            self.safety_latch = "ESTOP_ACTIVE"
+        if self.state in ("ready", "running", None):
+            self.state = "cancelled"
+        self.queue = None
+        self.stop_outputs(clear_speed=True, confirm=True)
+        if op == "reset":
+            self.safety_latch = None
+
     def advance(self):
+        self.check_watchdog()
         if self.state != "running":
             return
         context = self.queue.popleft()

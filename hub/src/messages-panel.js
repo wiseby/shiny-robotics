@@ -2,6 +2,7 @@ import {t} from './i18n/index.js';
 
 const historyLimit = 1000;
 const eventLevels = {container_started: 'debug', container_finished: 'debug', failed: 'error'};
+const localizedEvents = new Set(['accepted', 'stop_requested', 'cancelled', 'completed', 'estop']);
 const formatTime = new Intl.DateTimeFormat(undefined, {timeStyle: 'medium'});
 
 function createMessage(event) {
@@ -21,7 +22,13 @@ function createMessage(event) {
   badge.className = 'message-level';
   badge.dataset.i18n = `messages.${level}`;
   badge.textContent = t(badge.dataset.i18n);
-  const detail = event.step_path ? `${event.message} · ${event.step_path}` : event.message;
+  const detail = document.createElement('span');
+  if (localizedEvents.has(event.kind) && !event.step_path) {
+    detail.dataset.i18n = `messages.events.${event.kind}`;
+    detail.textContent = t(detail.dataset.i18n);
+  } else {
+    detail.textContent = event.step_path ? `${event.message} · ${event.step_path}` : event.message;
+  }
   item.append(badge, detail);
   return item;
 }

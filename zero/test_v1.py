@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from .app import create_app
 from .pico import SimulatedPico, decode_line, encode_line
+from .service import RunService
 
 
 def hub_program(*steps):
@@ -25,6 +26,35 @@ def container(*steps):
 
 
 class RunTests(unittest.TestCase):
+    def test_run_owns_program_snapshot(self):
+        service = RunService(SimulatedPico())
+        program = {**hub_program(), "steps": [{"op": "wait", "duration_ms": 10}]}
+        service.heartbeat()
+        first_id = service.submit(program)["run"]["run_id"]
+        program["steps"][0]["duration_ms"] = 20
+        self.assertEqual(service.run.program["steps"][0]["duration_ms"], 10)
+        second_service = RunService(SimulatedPico())
+        second_service.heartbeat()
+        self.assertNotEqual(second_service.submit(program)["run"]["run_id"], first_id)
+
+    def test_ignores_reply_for_another_run(self):
+        pico = SimulatedPico()
+
+        class StaleReply:
+            def exchange(self, line, timeout):
+                reply, = pico.exchange(line, timeout)
+                stale = decode_line(reply)
+                stale.update(run_id="0" * 32, ok=False, error={
+                    "code": "SESSION_INVALID", "message": "Stale reply", "step_path": None,
+                })
+                return encode_line(stale), reply
+
+        client = self.client(StaleReply())
+        accepted = client.post("/api/runs", json=hub_program(container()))
+        self.assertEqual(accepted.status_code, 202)
+        snapshot = self.await_state(client, "completed", "failed")
+        self.assertEqual(snapshot["execution_state"], "COMPLETED", snapshot)
+
     def client(self, transport=None):
         factory = (lambda: transport) if transport is not None else None
         return self.enterContext(TestClient(create_app(
@@ -50,9 +80,104 @@ class RunTests(unittest.TestCase):
                 self.assertEqual(client.get("/bundle.js").text, "/* Blockly bundle */")
                 self.assertIsNone(client.get("/api/runs/current").json()["run"])
 
+    def test_estop_latches_and_reset_allows_new_run(self):
+        client = self.client()
+        program = hub_program({"op": "wait", "duration_ms": 100_000})
+        self.assertEqual(client.post("/api/runs", json=program).status_code, 202)
+        self.await_state(client, "waiting")
+        response = client.post("/api/execution/estop")
+        self.assertEqual(response.json()["execution_state"], "ESTOP")
+        self.assertEqual(client.post("/api/runs", json=program).status_code, 409)
+        deadline = time.monotonic() + 2
+        while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        snapshot = client.get("/api/runs/current").json()
+        self.assertEqual(snapshot["safety_latch"], "ESTOP_ACTIVE")
+        self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+        while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "IDLE")
+
+    def test_heartbeat_loss_during_hub_wait_requires_reset(self):
+        pico = SimulatedPico(watchdog_ms=60)
+        disconnected = Event()
+
+        class DropLink:
+            def exchange(self, line, timeout):
+                if disconnected.is_set():
+                    raise TimeoutError
+                return pico.exchange(line, timeout)
+
+        with TestClient(create_app(
+            transport_factory=DropLink, heartbeat_interval=0.01, communication_timeout=0.06,
+        )) as client:
+            program = hub_program({"op": "wait", "duration_ms": 100_000})
+            self.assertEqual(client.post("/api/runs", json=program).status_code, 202)
+            self.await_state(client, "waiting")
+            disconnected.set()
+            snapshot = self.await_state(client, "failed")
+            self.assertFalse(snapshot["robot_connected"])
+            self.assertEqual(snapshot["run"]["error"]["code"], "COMM_TIMEOUT")
+            disconnected.clear()
+            deadline = time.monotonic() + 2
+            while not client.get("/api/runs/current").json()["robot_connected"] and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "FAULT")
+            self.assertEqual(client.post("/api/runs", json=program).status_code, 409)
+            self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+
+    def test_robot_execution_and_browser_reconnection(self):
+        pico = SimulatedPico()
+        app = create_app(transport_factory=lambda: pico, poll_interval=0.005)
+        drive = [
+            {"op": "motor.set_speed", "motor": 0, "speed": 30},
+            {"op": "motor.forward", "motor": 0},
+        ]
+        with TestClient(app) as client:
+            start = client.post("/api/runs", json=hub_program(container(
+                *drive, {"op": "wait", "duration_ms": 150},
+            )))
+            self.assertEqual(start.status_code, 202)
+            started = self.await_state(client, "waiting_for_robot")
+            deadline = time.monotonic() + 1
+            while pico.motors[0].direction != "forward" and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.assertEqual(pico.motors[0].direction, "forward")
+            reconnect = TestClient(app)
+            try:
+                current = reconnect.get("/api/runs/current").json()
+                self.assertEqual(current["run"]["run_id"], started["run"]["run_id"])
+                self.assertEqual(current["execution_state"], "RUNNING")
+                done = self.await_state(reconnect, "completed")
+                self.assertEqual(done["execution_state"], "COMPLETED")
+                self.assertGreaterEqual(done["run"]["elapsed_ms"], 140)
+                self.assertEqual(pico.motors[0].direction, "stopped")
+                self.assertEqual(pico.motors[0].speed, 0)
+            finally:
+                reconnect.close()
+
+    def test_hub_restart_shuts_down_retained_pico_work(self):
+        pico = SimulatedPico()
+        run_id = "a" * 32
+        program = container({"op": "wait", "duration_ms": 10_000})["program"]
+        for op, fields in (("upload", {"program": program}), ("start", {})):
+            line = encode_line({
+                "version": 1, "request_id": op, "execution_id": 7, "run_id": run_id, "op": op, **fields,
+            })
+            self.assertTrue(decode_line(pico.exchange(line, 1)[0])["ok"])
+        self.assertEqual(pico.state, "running")
+        with TestClient(create_app(transport_factory=lambda: pico)) as client:
+            self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "FAULT")
+            self.assertEqual(pico.state, "cancelled")
+            self.assertEqual(client.app.state.runs.execution_id, 7)
+            self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+
     def test_api_errors_and_stop(self):
         client = self.client()
-        self.assertEqual(client.get("/api/runs/current").json(), {"pico_link": "unknown", "run": None})
+        self.assertEqual(client.get("/api/runs/current").json(), {
+            "execution_state": "IDLE", "pico_link": "ok", "run": None,
+            "safety_latch": None, "control_pending": False, "control_error": None, "robot_connected": True,
+        })
         self.assertEqual(client.post("/api/runs", content="{}").status_code, 415)
         self.assertEqual(client.post("/api/runs", content="{", headers={"Content-Type": "application/json"}).status_code, 400)
         program = hub_program({"op": "if", "condition": False, "then": [{"op": "wait", "duration_ms": True}]})
@@ -63,17 +188,22 @@ class RunTests(unittest.TestCase):
         wait = hub_program({"op": "wait", "duration_ms": 100_000})
         accepted = client.post("/api/runs", json=wait)
         self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(accepted.json()["execution_state"], "PREPARING")
         run_id = accepted.json()["run"]["run_id"]
-        self.await_state(client, "waiting")
+        self.assertEqual(self.await_state(client, "waiting")["execution_state"], "RUNNING")
         self.assertEqual(client.post("/api/runs", json=wait).status_code, 409)
-        self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 202)
+        stopped = client.post(f"/api/runs/{run_id}/stop")
+        self.assertEqual(stopped.status_code, 202)
+        self.assertEqual(stopped.json()["execution_state"], "STOPPING")
         self.assertIn(client.post(f"/api/runs/{run_id}/stop").status_code, (200, 202))
-        cancelled = self.await_state(client, "cancelled")["run"]
+        snapshot = self.await_state(client, "cancelled")
+        self.assertEqual(snapshot["execution_state"], "IDLE")
+        cancelled = snapshot["run"]
         self.assertEqual([event["kind"] for event in cancelled["events"]], ["accepted", "stop_requested", "cancelled"])
 
         client.post("/api/runs", json=hub_program())
         self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 404)
-        self.await_state(client, "completed")
+        self.assertEqual(self.await_state(client, "completed")["execution_state"], "COMPLETED")
 
     def test_lost_start_replies_and_sequential_executions(self):
         for delivered in (False, True):
@@ -85,7 +215,8 @@ class RunTests(unittest.TestCase):
                     def exchange(self, line, timeout):
                         request = decode_line(line)
                         execution_id, op = request["execution_id"], request["op"]
-                        requests.append((execution_id, op, request.get("program")))
+                        if op != "heartbeat":
+                            requests.append((execution_id, op, request.get("program")))
                         if execution_id == 1 and op == "start" and len(requests) == 2:
                             if delivered:
                                 pico.exchange(line, timeout)
@@ -104,8 +235,9 @@ class RunTests(unittest.TestCase):
                     expected = [(1, "upload"), (1, "start"), (1, "status")]
                     if not delivered:
                         expected.append((1, "start"))
-                    self.assertEqual([(i, op) for i, op, _ in requests], expected + [(2, "upload"), (2, "start")])
-                    self.assertEqual(pico.motors[0].speed, 40)
+                    self.assertEqual([(i, op) for i, op, _ in requests], expected + [(2, "upload"), (2, "start"), (0, "shutdown")])
+                    self.assertEqual(pico.motors[0].speed, 0)
+                    self.assertEqual(pico.motors[0].direction, "stopped")
 
     def test_stop_after_upload_prevents_start(self):
         pico = SimulatedPico()
@@ -115,7 +247,8 @@ class RunTests(unittest.TestCase):
         class PauseUpload:
             def exchange(self, line, timeout):
                 op = decode_line(line)["op"]
-                operations.append(op)
+                if op != "heartbeat":
+                    operations.append(op)
                 response = pico.exchange(line, timeout)
                 if op == "upload":
                     uploaded.set()
@@ -133,7 +266,7 @@ class RunTests(unittest.TestCase):
             release.set()
         run = self.await_state(client, "cancelled")["run"]
         self.assertEqual(run["robot_execution"]["state"], "cancelled")
-        self.assertEqual(operations, ["upload", "stop"])
+        self.assertEqual(operations, ["upload", "shutdown"])
 
     def test_unreachable_robot_retries_and_marks_state_unknown(self):
         pico = SimulatedPico()
@@ -142,8 +275,9 @@ class RunTests(unittest.TestCase):
         class Disconnect:
             def exchange(self, line, timeout):
                 request = decode_line(line)
-                requests.append((request["op"], request["request_id"]))
-                if request["op"] in ("status", "stop"):
+                if request["op"] != "heartbeat":
+                    requests.append((request["op"], request["request_id"]))
+                if request["op"] in ("status", "shutdown"):
                     raise TimeoutError
                 return pico.exchange(line, timeout)
 
@@ -151,10 +285,11 @@ class RunTests(unittest.TestCase):
         wait = {"op": "wait", "duration_ms": 100_000}
         client.post("/api/runs", json=hub_program(container(wait), container()))
         snapshot = self.await_state(client, "failed")
+        self.assertEqual(snapshot["execution_state"], "FAULT")
         self.assertEqual(snapshot["pico_link"], "unreachable")
         self.assertEqual(snapshot["run"]["error"]["code"], "COMMUNICATION_TIMEOUT")
         self.assertEqual(snapshot["run"]["robot_execution"], {"execution_id": 1, "state": "unknown"})
-        self.assertEqual([op for op, _ in requests], ["upload", "start", "status", "status", "stop", "stop"])
+        self.assertEqual([op for op, _ in requests], ["upload", "start", "status", "status", "shutdown", "shutdown"])
         self.assertEqual(requests[2], requests[3])
         self.assertEqual(requests[4], requests[5])
 
@@ -166,6 +301,11 @@ class RunTests(unittest.TestCase):
         error = self.await_state(client, "failed")["run"]["error"]
         self.assertEqual(error["code"], "MISSING_RESULT")
         self.assertEqual(error["step_path"], "/steps/0/outputs/distance")
+
+        self.assertEqual(client.post("/api/execution/reset").status_code, 202)
+        deadline = time.monotonic() + 2
+        while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
 
         step = container({"op": "motor.set_speed", "motor": 0, "speed": {"var": "speed"}})
         client.post("/api/runs", json=hub_program(step))

@@ -27,16 +27,22 @@ class PicoLink:
             return None
 
         response = {"version": 1, "request_id": request_id, "execution_id": execution_id}
+        if isinstance(request.get("run_id"), str):
+            response["run_id"] = request["run_id"]
         try:
             self.pico.handle(request)
         except ProtocolError as exc:
             response.update({"ok": False, "error": exc.detail})
         else:
-            state = self.pico.state
+            state = "cancelled" if execution_id == 0 else self.pico.state
             response.update({
-                "ok": True, "state": state, "error": self.pico.error,
+                "ok": True, "state": state, "error": self.pico.error if execution_id != 0 else None,
                 "results": {} if state == "completed" else None,
             })
+        if execution_id == 0:
+            response["safety_latch"] = self.pico.safety_latch
+            response["retained_execution_id"] = self.pico.execution_id
+            response["retained_state"] = self.pico.state
         return (json.dumps(response) + "\n").encode("utf-8")
 
     def feed(self, chunk):

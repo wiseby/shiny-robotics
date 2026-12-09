@@ -1,5 +1,9 @@
 node_modules/
 
+# Python caches
+__pycache__/
+*.py[cod]
+
 # Blockly webpack output
 /blockly-app/build/
 /blockly-app/dist/

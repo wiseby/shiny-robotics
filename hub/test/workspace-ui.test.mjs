@@ -37,6 +37,8 @@ test('focus mode restores a saved custom layout without changing preferences', (
   assert.deepEqual(visible(), preferences.visiblePanels);
   get('focus-mode').click();
   assert.deepEqual(visible(), []);
+  assert.equal(get("emergency-stop").closest("header").hidden, false);
+  assert.equal(get("emergency-stop").disabled, false);
   window.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Escape', cancelable: true}));
   assert.deepEqual(visible(), preferences.visiblePanels);
   assert.equal(get('blocklyDiv'), workspace);
