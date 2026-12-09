@@ -11,6 +11,7 @@ import {blocks as motorBlocks} from './blocks/motors.js';
 import {blocks as taskBlocks} from './blocks/tasks.js';
 import {blocks as timingBlocks} from './blocks/timing.js';
 import {workspaceToHubProgram} from './generators/hub-json.js';
+import {setupMessagesPanel} from './messages-panel.js';
 import {setupExecutionPanel} from './execution-panel.js';
 import {setupWorkspaceSplitters} from './workspace-splitters.js';
 import {save, load} from './serialization.js';
@@ -26,7 +27,7 @@ const programId = document.getElementById('program-id');
 const output = document.getElementById('program-output');
 const feedback = document.getElementById('program-errors');
 const storageStatus = document.getElementById('storage-status');
-const setRunProgram = setupExecutionPanel();
+const setRunProgram = setupExecutionPanel(setupMessagesPanel());
 const workspacePreferences = loadWorkspacePreferences();
 function updateWorkspacePreferences(changes) {
   Object.assign(workspacePreferences, changes);

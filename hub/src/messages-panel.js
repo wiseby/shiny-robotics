@@ -1,0 +1,66 @@
+const historyLimit = 1000;
+const levels = {system: 'System', debug: 'Debug', error: 'Error'};
+const eventLevels = {container_started: 'debug', container_finished: 'debug', failed: 'error'};
+const formatTime = new Intl.DateTimeFormat(undefined, {timeStyle: 'medium'});
+
+function createMessage(event) {
+  const level = eventLevels[event.kind] ?? 'system';
+  const item = document.createElement('li');
+  item.dataset.level = level;
+
+  const timestamp = Date.parse(event.timestamp);
+  if (Number.isFinite(timestamp)) {
+    const time = document.createElement('time');
+    time.dateTime = event.timestamp;
+    time.textContent = formatTime.format(timestamp);
+    item.append(time);
+  }
+
+  const badge = document.createElement('span');
+  badge.className = 'message-level';
+  badge.textContent = levels[level];
+  const detail = event.step_path ? `${event.message} · ${event.step_path}` : event.message;
+  item.append(badge, detail);
+  return item;
+}
+
+export function setupMessagesPanel() {
+  const list = document.getElementById('run-events');
+  const filter = document.getElementById('message-filter');
+  const clear = document.getElementById('clear-messages');
+  let runId;
+  let lastSequence = 0;
+
+  function applyFilter(item) {
+    item.hidden = filter.value !== 'all' && item.dataset.level !== filter.value;
+  }
+
+  filter.addEventListener('change', () => {
+    for (const item of list.children) applyFilter(item);
+    list.scrollTop = list.scrollHeight;
+  });
+  clear.addEventListener('click', () => {
+    list.replaceChildren();
+    clear.disabled = true;
+  });
+
+  return (run) => {
+    if (!run) return;
+    if (runId !== run.run_id) {
+      runId = run.run_id;
+      lastSequence = 0;
+    }
+
+    const followLatest = list.scrollHeight - list.clientHeight - list.scrollTop < 4;
+    for (const event of run.events) {
+      if (event.seq <= lastSequence) continue;
+      lastSequence = event.seq;
+      const item = createMessage(event);
+      applyFilter(item);
+      list.append(item);
+      if (list.childElementCount > historyLimit) list.firstElementChild.remove();
+    }
+    clear.disabled = !list.childElementCount;
+    if (followLatest) list.scrollTop = list.scrollHeight;
+  };
+}

@@ -21,6 +21,8 @@ On wider screens, drag the dividers to resize the sidebar and Messages panel. Yo
 
 The browser remembers your preset, custom panel visibility, and divider sizes separately from your Blockly program.
 
+**Messages** shows timestamped run events. Filter by System, Debug, or Error, or use **Clear** to empty the local history. The panel retains up to 1,000 events received during the current page session.
+
 ```sh
 SHINY_ROBOTICS_ZERO_URL=http://127.0.0.1:8000 npm start
 ```

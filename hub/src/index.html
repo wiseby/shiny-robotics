@@ -61,8 +61,18 @@
       <div class="splitter messages-splitter" role="separator" tabindex="0"
            aria-orientation="horizontal" aria-label="Messages height" aria-controls="messages-panel"></div>
       <section class="panel messages-panel" id="messages-panel" aria-labelledby="messages-heading" hidden>
-        <h2 id="messages-heading">Messages</h2>
-        <ol id="run-events" aria-label="Run events"></ol>
+        <div class="messages-toolbar">
+          <h2 id="messages-heading">Messages</h2>
+          <label for="message-filter">Filter</label>
+          <select id="message-filter">
+            <option value="all">All</option>
+            <option value="system">System</option>
+            <option value="debug">Debug</option>
+            <option value="error">Error</option>
+          </select>
+          <button type="button" id="clear-messages" disabled>Clear</button>
+        </div>
+        <ul id="run-events" aria-label="Run events" tabindex="0"></ul>
       </section>
     </main>
   </body>

@@ -176,16 +176,46 @@ dd {
 
 .messages-panel {
   grid-area: messages;
-  height: var(--messages-size, min(8rem, 24dvh));
+  height: var(--messages-size, min(10rem, 24dvh));
   box-sizing: border-box;
-  min-height: 3.25rem;
+  min-height: 6rem;
   max-height: 42dvh;
-  overflow: auto;
+}
+
+.messages-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.messages-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+#message-filter {
+  font: inherit;
 }
 
 #run-events {
   margin: 0.5rem 0 0;
-  padding-inline-start: 2rem;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+#run-events li {
+  padding: 0.2rem 0;
+}
+
+#run-events time, .message-level {
+  margin-inline-end: 0.5rem;
+  color: #435862;
+}
+
+#run-events [data-level="error"] {
+  color: #9a321d;
 }
 
 #program-output {
@@ -228,5 +258,9 @@ dd {
     height: auto;
     max-height: none;
     border-top: 1px solid #cad7dc;
+  }
+
+  #run-events {
+    max-height: 12rem;
   }
 }

@@ -13,19 +13,16 @@ function errorText(error) {
   ].filter(Boolean).join(' · ');
 }
 
-export function setupExecutionPanel() {
+export function setupExecutionPanel(updateMessages) {
   const get = (id) => document.getElementById(id);
   const runButton = get('run-program');
   const stopButton = get('stop-program');
-  const events = get('run-events');
   let program;
   let snapshot;
   let connected = false;
   let pending = false;
   let reconcileNeeded = true;
   let timer;
-  let renderedRunId;
-  const eventNodes = new Map();
 
   function render() {
     const run = snapshot?.run;
@@ -46,27 +43,7 @@ export function setupExecutionPanel() {
     const failure = run?.error ? errorText(run.error) : '';
     if (get('run-failure').textContent !== failure) get('run-failure').textContent = failure;
 
-    if (renderedRunId !== run?.run_id) {
-      events.replaceChildren();
-      eventNodes.clear();
-      renderedRunId = run?.run_id;
-    }
-    const currentEvents = run?.events ?? [];
-    const sequence = new Set(currentEvents.map(({seq}) => seq));
-    for (const [seq, node] of eventNodes) {
-      if (!sequence.has(seq)) {
-        node.remove();
-        eventNodes.delete(seq);
-      }
-    }
-    for (const event of currentEvents) {
-      if (eventNodes.has(event.seq)) continue;
-      const item = document.createElement('li');
-      item.value = event.seq;
-      item.textContent = event.step_path ? `${event.message} · ${event.step_path}` : event.message;
-      events.append(item);
-      eventNodes.set(event.seq, item);
-    }
+    updateMessages(run);
   }
 
   async function request(path, options) {
