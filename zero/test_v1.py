@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from .app import create_app
 from .pico import SimulatedPico, decode_line, encode_line
+from .service import RunService
 
 
 def hub_program(*steps):
@@ -25,6 +26,33 @@ def container(*steps):
 
 
 class RunTests(unittest.TestCase):
+    def test_run_owns_program_snapshot(self):
+        service = RunService(SimulatedPico())
+        program = {**hub_program(), "steps": [{"op": "wait", "duration_ms": 10}]}
+        first_id = service.submit(program)["run"]["run_id"]
+        program["steps"][0]["duration_ms"] = 20
+        self.assertEqual(service.run.program["steps"][0]["duration_ms"], 10)
+        second_service = RunService(SimulatedPico())
+        self.assertNotEqual(second_service.submit(program)["run"]["run_id"], first_id)
+
+    def test_ignores_reply_for_another_run(self):
+        pico = SimulatedPico()
+
+        class StaleReply:
+            def exchange(self, line, timeout):
+                reply, = pico.exchange(line, timeout)
+                stale = decode_line(reply)
+                stale.update(run_id="0" * 32, ok=False, error={
+                    "code": "SESSION_INVALID", "message": "Stale reply", "step_path": None,
+                })
+                return encode_line(stale), reply
+
+        client = self.client(StaleReply())
+        accepted = client.post("/api/runs", json=hub_program(container()))
+        self.assertEqual(accepted.status_code, 202)
+        snapshot = self.await_state(client, "completed", "failed")
+        self.assertEqual(snapshot["execution_state"], "COMPLETED", snapshot)
+
     def client(self, transport=None):
         factory = (lambda: transport) if transport is not None else None
         return self.enterContext(TestClient(create_app(

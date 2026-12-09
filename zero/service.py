@@ -102,6 +102,7 @@ class RunService:
         self.execution_state = state
 
     def submit(self, program):
+        program = deepcopy(program)
         validate_hub(program, self.motor_ids)
         with self.condition:
             if self.closing or self.execution_state in ACTIVE_EXECUTION_STATES:
@@ -310,7 +311,7 @@ class RunService:
         execution_id = run.robot_execution["execution_id"]
         line = encode_line({
             "version": 1, "request_id": request_id, "execution_id": execution_id,
-            "op": op, **fields,
+            "run_id": run.run_id, "op": op, **fields,
         })
         attempts = 1 if op == "start" else self.retries + 1
         for _ in range(attempts):
@@ -324,7 +325,9 @@ class RunService:
                 replies = self.transport.exchange(line, self.request_timeout)
                 for reply in replies:
                     response = decode_line(reply)
-                    if response.get("request_id") != request_id or response.get("execution_id") != execution_id:
+                    if (response.get("request_id") != request_id
+                            or response.get("execution_id") != execution_id
+                            or response.get("run_id") != run.run_id):
                         continue
                     return self.accept_response(run, response)
             except (TimeoutError, OSError):

@@ -45,10 +45,34 @@ available. M3.3 adds shutdown confirmation to terminal transitions. The
   cancellation. Successful runs report `COMPLETED`.
 - A robot communication timeout reports `FAULT` and an unreachable Pico link.
 
+## M3.2 — Execution sessions
+
+The hub validates and interprets an owned copy of each submitted program.
+Each run receives a fresh UUID, and interpreter variables are created per run.
+The hub adds `run_id` to each container command and matches it alongside the
+request and execution IDs in replies. The firmware and simulator bind a
+container to its run at upload, reject mismatched IDs, and reject Start after
+cancellation for tagged containers.
+
+Deploy the updated firmware with the hub. The firmware accepts untagged v1
+commands for untagged containers, while the updated hub requires tagged replies.
+The existing Pico execution sequence still resets at hub startup. If the Pico
+retains an invocation across a hub restart, the Pico must be restarted before
+reusing its sequence. The run UUID prevents a reused sequence number from
+authorizing commands against that retained invocation.
+
+### Acceptance checks
+
+- Mutating a submitted program leaves the accepted snapshot intact. A new
+  service instance allocates a different run ID.
+- A response carrying another run's ID is ignored even when its request and
+  container IDs match.
+- Firmware rejects mismatched or untagged commands for a tagged container and
+  rejects another Start after cancellation without energizing outputs.
+
 ## Remaining implementation
 
-M3.2 adds session isolation and stale command rejection. M3.3 adds confirmed
-cancellation and automatic actuator shutdown. M3.4 adds Pico safety latching
+M3.3 adds confirmed cancellation and automatic actuator shutdown. M3.4 adds Pico safety latching
 and explicit reset. M3.5 adds heartbeat supervision. M3.6 and M3.7 add the
 localized controls, diagnostics, and browser status synchronization. M3.8
 verifies the complete lifecycle, including communication loss and recovery,

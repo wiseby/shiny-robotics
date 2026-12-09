@@ -59,6 +59,14 @@ The browser fetches current status on load or reconnect and polls about once per
 
 Use UTF-8 JSON Lines, one JSON object per line terminated with LF. Accept CRLF on input. Request and response messages contain integer `version: 1`, a non-empty string `request_id`, and a positive integer `execution_id`. The Zero sends one logical request at a time and assigns increasing execution IDs for its connection to the simulator. Retransmitting the same logical request reuses its request ID and payload. The simulator echoes both IDs in every response. The Zero ignores late responses for other requests.
 
+Starting in v1.1 M3.2, the Zero also sends `run_id` as a 32-character
+lowercase hexadecimal UUID on each container request. The Pico echoes the run
+ID in the response and binds it to the execution ID at upload. Both IDs must
+match on subsequent commands. Mismatched runs and Start after cancellation
+return `SESSION_INVALID` for tagged invocations. The Zero correlates replies
+using all three identifiers. Existing untagged examples apply to v1 clients and
+untagged invocations.
+
 | Request `op` | Extra request fields | Behavior |
 | --- | --- | --- |
 | `upload` | `program` | Validate a complete, concrete Robot Program JSON document. Hold the accepted program in memory and return `ready`. Reject replacement while an invocation is running. |

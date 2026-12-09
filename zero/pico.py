@@ -85,6 +85,7 @@ class SimulatedPico:
         self.motors = {motor_id: Motor() for motor_id in motor_ids}
         self.clock = clock
         self.execution_id = 0
+        self.run_id = None
         self.program = None
         self.state = None
         self.context = None
@@ -103,6 +104,8 @@ class SimulatedPico:
             return ()
 
         response = {"version": 1, "request_id": request_id, "execution_id": execution_id}
+        if isinstance(request.get("run_id"), str):
+            response["run_id"] = request["run_id"]
         try:
             self.handle(request)
         except ProgramError as exc:
@@ -124,12 +127,22 @@ class SimulatedPico:
         if version != 1:
             raise ProgramError("UNSUPPORTED_VERSION", "Expected protocol version 1")
 
+        run_id = request.get("run_id")
+        if "run_id" in request and (
+            not isinstance(run_id, str) or len(run_id) != 32
+            or any(character not in "0123456789abcdef" for character in run_id)
+        ):
+            raise ProgramError("INVALID_REQUEST", "Expected a lowercase UUID hex run ID")
         self.advance()
         if op == "upload":
-            self.upload(execution_id, request.get("program"))
+            self.upload(execution_id, run_id, request.get("program"))
             return
         if execution_id != self.execution_id:
             raise ProgramError("UNKNOWN_EXECUTION", "Execution ID is not retained")
+        if run_id != self.run_id:
+            raise ProgramError("SESSION_INVALID", "Execution ID belongs to another run")
+        if run_id is not None and op == "start" and self.state == "cancelled":
+            raise ProgramError("SESSION_INVALID", "Execution was cancelled")
         if op == "start" and self.state == "ready":
             self.state = "running"
             self.context = concurrent((task["steps"] for task in self.program["tasks"]), self.clock(), self.motors)
@@ -152,11 +165,13 @@ class SimulatedPico:
             self.state = "completed"
             self.context = None
 
-    def upload(self, execution_id, program):
+    def upload(self, execution_id, run_id, program):
         if execution_id < self.execution_id:
             raise ProgramError("UNKNOWN_EXECUTION", "Execution ID is older than the retained invocation")
         check_depth(program)
         if execution_id == self.execution_id:
+            if run_id != self.run_id:
+                raise ProgramError("SESSION_INVALID", "Execution ID belongs to another run")
             if json.dumps(program, sort_keys=True) != json.dumps(self.program, sort_keys=True):
                 raise ProgramError("EXECUTION_CONFLICT", "Execution ID already has a different program")
             return
@@ -164,5 +179,6 @@ class SimulatedPico:
             raise ProgramError("BUSY", "An invocation is already running")
         validate_robot(program, self.motors)
         self.execution_id = execution_id
+        self.run_id = run_id
         self.program = program
         self.state = "ready"

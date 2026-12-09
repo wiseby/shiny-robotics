@@ -30,6 +30,7 @@ class Pico:
         self.motors = motors
         self.clock = clock
         self.execution_id = 0
+        self.run_id = None
         self.program = None
         self.state = None
         self.error = None
@@ -43,10 +44,12 @@ class Pico:
                 # A driver failure must not prevent stopping the other motors.
                 pass
 
-    def upload(self, execution_id, program):
+    def upload(self, execution_id, run_id, program):
         if execution_id < self.execution_id:
             raise ProtocolError("UNKNOWN_EXECUTION", "Execution ID is older than the retained invocation")
         if execution_id == self.execution_id:
+            if run_id != self.run_id:
+                raise ProtocolError("SESSION_INVALID", "Execution ID belongs to another run")
             check_json(program)
             if not same_json(program, self.program):
                 raise ProtocolError("EXECUTION_CONFLICT", "Execution ID already has a different program")
@@ -57,6 +60,7 @@ class Pico:
         capacity = validate_program(program, self.motors)
         self.capacity = capacity
         self.execution_id = execution_id
+        self.run_id = run_id
         self.program = program
         self.state = "ready"
         self.error = None
@@ -69,11 +73,21 @@ class Pico:
             raise ProtocolError("INVALID_REQUEST", "Expected a v1 command and positive execution ID")
         if version != 1:
             raise ProtocolError("UNSUPPORTED_VERSION", "Expected protocol version 1")
+        run_id = request.get("run_id")
+        if "run_id" in request and (
+            not isinstance(run_id, str) or len(run_id) != 32
+            or any(character not in "0123456789abcdef" for character in run_id)
+        ):
+            raise ProtocolError("INVALID_REQUEST", "Expected a lowercase UUID hex run ID")
         if op == "upload":
-            self.upload(execution_id, request.get("program"))
+            self.upload(execution_id, run_id, request.get("program"))
             return
         if execution_id != self.execution_id:
             raise ProtocolError("UNKNOWN_EXECUTION", "Execution ID is not retained")
+        if run_id != self.run_id:
+            raise ProtocolError("SESSION_INVALID", "Execution ID belongs to another run")
+        if run_id is not None and op == "start" and self.state == "cancelled":
+            raise ProtocolError("SESSION_INVALID", "Execution was cancelled")
         if op == "start" and self.state == "ready":
             queue = deque((), self.capacity)
             for index, task in enumerate(self.program["tasks"]):

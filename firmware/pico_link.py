@@ -27,6 +27,8 @@ class PicoLink:
             return None
 
         response = {"version": 1, "request_id": request_id, "execution_id": execution_id}
+        if isinstance(request.get("run_id"), str):
+            response["run_id"] = request["run_id"]
         try:
             self.pico.handle(request)
         except ProtocolError as exc:

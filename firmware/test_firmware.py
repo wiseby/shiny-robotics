@@ -111,6 +111,24 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(self.send("stop")["error"]["code"], "UNKNOWN_EXECUTION")
         self.assertEqual(self.send("status", 2)["state"], "ready")
 
+    def test_run_tag_rejects_mismatched_and_cancelled_starts(self):
+        run_id = "a" * 32
+        other_run = "b" * 32
+        program = self.program(drive(0))
+        uploaded = self.send("upload", run_id=run_id, program=program)
+        self.assertEqual(uploaded["run_id"], run_id)
+        self.assertEqual(uploaded["state"], "ready")
+        self.assertEqual(self.send("start", run_id=other_run)["error"]["code"], "SESSION_INVALID")
+        self.assertEqual(self.send("start")["error"]["code"], "SESSION_INVALID")
+        self.assertEqual(
+            self.send("upload", run_id=other_run, program=program)["error"]["code"], "SESSION_INVALID",
+        )
+        self.assertEqual(self.send("stop", run_id=run_id)["state"], "cancelled")
+        self.assertEqual(self.send("start", run_id=run_id)["error"]["code"], "SESSION_INVALID")
+        self.assertEqual(self.duties(), [[0, 0], [0, 0]])
+        self.assertEqual(self.send("upload", 2, run_id=other_run, program=program)["state"], "ready")
+        self.assertEqual(self.send("start", run_id=run_id)["error"]["code"], "UNKNOWN_EXECUTION")
+
     def test_runtime_failure_stops_other_outputs_and_reports_branch_path(self):
         parallel = {"op": "parallel", "branches": [{"steps": drive(0)}, {"steps": [wait(20)]}]}
         program = self.program(drive(1) + [parallel])
