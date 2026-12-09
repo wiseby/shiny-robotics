@@ -17,6 +17,17 @@ from .programs import (
 
 LOGGER = logging.getLogger(__name__)
 
+EXECUTION_TRANSITIONS = {
+    "IDLE": {"PREPARING"},
+    "PREPARING": {"RUNNING", "STOPPING", "FAULT"},
+    "RUNNING": {"STOPPING", "COMPLETED", "FAULT"},
+    "STOPPING": {"IDLE", "FAULT"},
+    "COMPLETED": {"PREPARING"},
+    # Keep v1 fault recovery available until explicit Reset is implemented.
+    "FAULT": {"PREPARING"},
+}
+ACTIVE_EXECUTION_STATES = {"PREPARING", "RUNNING", "STOPPING"}
+
 
 class Cancelled(Exception):
     pass
@@ -59,6 +70,7 @@ class RunService:
         self.poll_interval = poll_interval
         self.condition = Condition()
         self.run = None
+        self.execution_state = "IDLE"
         self.pico_link = "unknown"
         self.execution_id = 0
         self.request_id = 0
@@ -71,21 +83,31 @@ class RunService:
     def close(self):
         with self.condition:
             self.closing = True
-            if self.run is not None and self.run.state not in TERMINAL:
+            if self.execution_state in ACTIVE_EXECUTION_STATES:
                 self.request_stop(self.run)
             self.condition.notify()
         self.worker.join()
 
     def snapshot(self):
         with self.condition:
-            return {"pico_link": self.pico_link, "run": self.run.snapshot() if self.run else None}
+            return {
+                "execution_state": self.execution_state, "pico_link": self.pico_link,
+                "run": self.run.snapshot() if self.run else None,
+            }
+
+    def transition(self, state):
+        # Callers hold the condition so lifecycle and run snapshots agree.
+        if state not in EXECUTION_TRANSITIONS[self.execution_state]:
+            raise RuntimeError(f"Invalid execution transition {self.execution_state} -> {state}")
+        self.execution_state = state
 
     def submit(self, program):
         validate_hub(program, self.motor_ids)
         with self.condition:
-            if self.closing or self.run is not None and self.run.state not in TERMINAL:
+            if self.closing or self.execution_state in ACTIVE_EXECUTION_STATES:
                 raise ProgramError("RUN_ACTIVE", "The interpreter is already occupied")
             self.run = Run(program)
+            self.transition("PREPARING")
             self.run.record("accepted", "Program accepted")
             self.condition.notify()
             return self.snapshot()
@@ -95,13 +117,14 @@ class RunService:
             run = self.run
             if run is None or run.run_id != run_id:
                 raise ProgramError("RUN_NOT_FOUND", "Run ID does not match the retained run")
-            if run.state in TERMINAL:
+            if self.execution_state not in ACTIVE_EXECUTION_STATES:
                 return 200, self.snapshot()
             self.request_stop(run)
             return 202, self.snapshot()
 
     def request_stop(self, run):
         if not run.stop.is_set():
+            self.transition("STOPPING")
             run.stop.set()
             run.state = "stopping"
             run.record("stop_requested", "Stop requested")
@@ -110,10 +133,10 @@ class RunService:
         while True:
             with self.condition:
                 self.condition.wait_for(
-                    lambda: self.closing or self.run is not None and self.run.state not in TERMINAL
+                    lambda: self.closing or self.execution_state in ACTIVE_EXECUTION_STATES
                 )
                 run = self.run
-                if self.closing and (run is None or run.state in TERMINAL):
+                if self.closing and self.execution_state not in ACTIVE_EXECUTION_STATES:
                     return
             self.execute(run)
 
@@ -132,7 +155,10 @@ class RunService:
     def execute(self, run):
         error = None
         try:
-            self.update(run, "running")
+            with self.condition:
+                self.check_stop(run)
+                self.transition("RUNNING")
+                run.state = "running"
             self.steps(run, run.program["steps"], {}, "/steps")
         except Cancelled:
             pass
@@ -144,13 +170,16 @@ class RunService:
 
         with self.condition:
             if run.stop.is_set():
+                self.transition("IDLE")
                 run.state = "cancelled"
                 run.record("cancelled", "Run cancelled")
             elif error:
+                self.transition("FAULT")
                 run.state = "failed"
                 run.error = error
                 run.record("failed", error["message"])
             else:
+                self.transition("COMPLETED")
                 run.state = "completed"
                 run.step_path = None
                 run.record("completed", "Run completed")

@@ -52,7 +52,9 @@ class RunTests(unittest.TestCase):
 
     def test_api_errors_and_stop(self):
         client = self.client()
-        self.assertEqual(client.get("/api/runs/current").json(), {"pico_link": "unknown", "run": None})
+        self.assertEqual(client.get("/api/runs/current").json(), {
+            "execution_state": "IDLE", "pico_link": "unknown", "run": None,
+        })
         self.assertEqual(client.post("/api/runs", content="{}").status_code, 415)
         self.assertEqual(client.post("/api/runs", content="{", headers={"Content-Type": "application/json"}).status_code, 400)
         program = hub_program({"op": "if", "condition": False, "then": [{"op": "wait", "duration_ms": True}]})
@@ -63,17 +65,22 @@ class RunTests(unittest.TestCase):
         wait = hub_program({"op": "wait", "duration_ms": 100_000})
         accepted = client.post("/api/runs", json=wait)
         self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(accepted.json()["execution_state"], "PREPARING")
         run_id = accepted.json()["run"]["run_id"]
-        self.await_state(client, "waiting")
+        self.assertEqual(self.await_state(client, "waiting")["execution_state"], "RUNNING")
         self.assertEqual(client.post("/api/runs", json=wait).status_code, 409)
-        self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 202)
+        stopped = client.post(f"/api/runs/{run_id}/stop")
+        self.assertEqual(stopped.status_code, 202)
+        self.assertEqual(stopped.json()["execution_state"], "STOPPING")
         self.assertIn(client.post(f"/api/runs/{run_id}/stop").status_code, (200, 202))
-        cancelled = self.await_state(client, "cancelled")["run"]
+        snapshot = self.await_state(client, "cancelled")
+        self.assertEqual(snapshot["execution_state"], "IDLE")
+        cancelled = snapshot["run"]
         self.assertEqual([event["kind"] for event in cancelled["events"]], ["accepted", "stop_requested", "cancelled"])
 
         client.post("/api/runs", json=hub_program())
         self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 404)
-        self.await_state(client, "completed")
+        self.assertEqual(self.await_state(client, "completed")["execution_state"], "COMPLETED")
 
     def test_lost_start_replies_and_sequential_executions(self):
         for delivered in (False, True):
@@ -151,6 +158,7 @@ class RunTests(unittest.TestCase):
         wait = {"op": "wait", "duration_ms": 100_000}
         client.post("/api/runs", json=hub_program(container(wait), container()))
         snapshot = self.await_state(client, "failed")
+        self.assertEqual(snapshot["execution_state"], "FAULT")
         self.assertEqual(snapshot["pico_link"], "unreachable")
         self.assertEqual(snapshot["run"]["error"]["code"], "COMMUNICATION_TIMEOUT")
         self.assertEqual(snapshot["run"]["robot_execution"], {"execution_id": 1, "state": "unknown"})

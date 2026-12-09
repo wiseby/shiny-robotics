@@ -1,0 +1,55 @@
+# v1.1 M3 — Execution Control
+
+The hub owns the execution lifecycle and admits one program at a time. The Pico
+independently enforces actuator shutdown and safety latches. The browser sends
+control requests and displays hub status. Closing or refreshing the browser
+does not interrupt execution.
+
+## Approved scope
+
+- Run validates and executes a program snapshot with a unique run ID. Workspace
+  edits affect future runs. Session IDs travel with applicable runtime messages
+  and stay outside canonical program JSON.
+- Stop cancels work and waits for confirmed actuator shutdown. Program
+  completion and runtime errors also shut down all actuators.
+- E-stop takes precedence over other controls and latches the safety state.
+  Reset verifies recovery conditions and clears recoverable faults and latches
+  without resuming a program.
+- The hub and Pico supervise communication independently of the browser. The
+  default heartbeat interval is 250 ms and the default watchdog timeout is
+  1,000 ms. Both are system settings. Communication loss requires explicit reset.
+- The Blockly panel uses the M1 layout and M2 translations. E-stop remains
+  accessible in Focus Mode. The message terminal shows execution diagnostics.
+- Pause, resume, stepping, and breakpoints are outside this milestone.
+
+## M3.1 — Hub lifecycle
+
+The run API exposes an authoritative `execution_state` alongside `pico_link`
+and retained run details. Hub wait steps and robot container waits are both
+`RUNNING`. The interpreter uses the lifecycle to admit and cancel work under
+the same lock that protects published snapshots.
+
+A run moves from `IDLE` or `COMPLETED` through `PREPARING` to `RUNNING`.
+A stop during preparation or execution moves through `STOPPING` to `IDLE`
+after interpreter cancellation. Successful execution moves to `COMPLETED`.
+Interpreter failures move to `FAULT`. Request validation still occurs before
+admission, and `FAULT` still allows legacy resubmission until Reset is
+available. M3.3 adds shutdown confirmation to terminal transitions. The
+`ESTOP` transition depends on the Pico safety work in M3.4.
+
+### Acceptance checks
+
+- The hub reports `IDLE` before the first run, `PREPARING` on acceptance, and
+  `RUNNING` during an interpreter wait. A second run is rejected while active.
+- Stop reports `STOPPING` immediately and returns to `IDLE` after interpreter
+  cancellation. Successful runs report `COMPLETED`.
+- A robot communication timeout reports `FAULT` and an unreachable Pico link.
+
+## Remaining implementation
+
+M3.2 adds session isolation and stale command rejection. M3.3 adds confirmed
+cancellation and automatic actuator shutdown. M3.4 adds Pico safety latching
+and explicit reset. M3.5 adds heartbeat supervision. M3.6 and M3.7 add the
+localized controls, diagnostics, and browser status synchronization. M3.8
+verifies the complete lifecycle, including communication loss and recovery,
+in simulation and on physical hardware.
