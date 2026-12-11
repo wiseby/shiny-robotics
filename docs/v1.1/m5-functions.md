@@ -84,12 +84,31 @@ out-of-scope parameter references before enabling Run. Blockly tests cover
 generation, editing and Undo, including the rendered mutator and flyout.
 M5.5 covers the full workspace persistence and language-switching checks.
 
+## M5.5 — Persistence and internationalisation
+
+Browser reload and language switching share the same Blockly block restore
+path. It reconciles calls and parameter references after the full workspace
+loads. The existing browser storage format and robot-only workspace migration
+support both pre-M5 and M5 workspaces. Definitions are generated in stable ID
+order so restoring root blocks in a different order produces the same Hub JSON.
+
+English and Swedish labels, help text and warnings are rebuilt for the selected
+language. User-entered names, stable IDs, parameter order and connected
+argument values survive the change. Unresolved calls and parameter references
+retain their IDs and saved labels and show localized warnings. Language
+switching also preserves the live Undo history, so a deleted definition can
+still be restored after switching.
+
+Tests exercise the browser storage and rendered workspace restore paths,
+including an English–Swedish round trip, reload with dangling references,
+Undo across a language switch and migration of a robot-only save.
+
 ## Progress checklist
 
 - [x] **M5.1 Canonical program format** Document definitions, calls, parameter references and compatibility.
 - [x] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
 - [x] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
 - [x] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
-- [ ] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
+- [x] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
 - [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.
 - [ ] **M5.7 Integration and release acceptance** Run end-to-end checks.

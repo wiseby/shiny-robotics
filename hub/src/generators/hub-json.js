@@ -19,6 +19,8 @@ export function workspaceToHubProgram(workspace, programId) {
 
   const functions = new Map();
   const names = new Set();
+  // Definitions are unordered semantically. Keep generated JSON independent of workspace load order.
+  definitions.sort((left, right) => left.id === right.id ? 0 : left.id < right.id ? -1 : 1);
   for (const definition of definitions) {
     const name = definition.getFieldValue('NAME');
     if (!name.trim()) throw new Error(t('validation.functionName'));
@@ -139,8 +141,11 @@ function expression(block, depth, scope) {
   switch (block.type) {
     case parameterType: {
       const {functionId, parameterId} = block.reference;
-      if (!scope || scope.id !== functionId || !scope.parameters.some(({id}) => id === parameterId)) {
+      if (!scope || scope.id !== functionId) {
         throw new Error(t('validation.parameterScope'));
+      }
+      if (!scope.parameters.some(({id}) => id === parameterId)) {
+        throw new Error(t('validation.unknownParameter', {name: block.reference.name}));
       }
       return {parameter: parameterId};
     }

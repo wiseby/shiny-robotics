@@ -66,6 +66,7 @@ export const blocks = {
       message1: '%{BKY_SHINY_FUNCTION_BODY} %1',
       args1: [{type: 'input_statement', name: 'BODY', check: 'HubStep'}],
       mutator: 'hub_function_signature',
+      tooltip: '%{BKY_SHINY_DEFINE_FUNCTION_HELP}',
     },
     {
       type: 'hub_parameter_list', colour,
@@ -132,6 +133,7 @@ export const blocks = {
         .appendField(new Blockly.FieldLabel(''), 'PARAMETER');
       this.setOutput(true, 'HubValue');
       this.setColour(colour);
+      this.setTooltip(t('blocks.PARAMETER_HELP'));
       this.reference = {functionId: '', parameterId: '', name: ''};
     },
 
@@ -198,10 +200,14 @@ export function syncFunctions(workspace) {
 
     for (const block of workspace.getBlocksByType(parameterType, false)) {
       const {functionId, parameterId} = block.reference;
-      const parameter = byId.get(functionId)?.parameters.find(({id}) => id === parameterId);
-      if (parameter) block.loadExtraState({...block.reference, name: parameter.name});
-      const inScope = parameter && block.getRootBlock().id === functionId;
-      block.setWarningText(inScope ? null : t('validation.parameterScope'));
+      const definition = byId.get(functionId);
+      const parameter = definition?.parameters.find(({id}) => id === parameterId);
+      if (parameter) {
+        block.loadExtraState({...block.reference, name: parameter.name, functionName: definition.getFieldValue('NAME')});
+        block.setWarningText(block.getRootBlock().id === functionId ? null : t('validation.parameterScope'));
+      } else {
+        block.setWarningText(t('validation.unknownParameter', {name: block.reference.name}));
+      }
     }
   } finally {
     Blockly.Events.enable();

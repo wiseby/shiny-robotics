@@ -7,7 +7,7 @@
 import * as Blockly from 'blockly';
 import {blocks as controlBlocks} from './blocks/control.js';
 import {blocks as hubBlocks} from './blocks/hub.js';
-import {blocks as functionBlocks, syncFunctions} from './blocks/functions.js';
+import {blocks as functionBlocks} from './blocks/functions.js';
 import {blocks as motorBlocks} from './blocks/motors.js';
 import {blocks as taskBlocks} from './blocks/tasks.js';
 import {blocks as timingBlocks} from './blocks/timing.js';
@@ -58,7 +58,6 @@ setupWorkspaceSplitters(workspacePreferences, updateWorkspacePreferences);
 let storageStatusKey;
 try {
   programId.value = load(workspace) ?? programId.value;
-  syncFunctions(workspace);
 } catch {
   storageStatusKey = 'workspace.restoreFailed';
   renderStorageStatus();

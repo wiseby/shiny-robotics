@@ -2,7 +2,8 @@ import * as Blockly from 'blockly';
 import {getLanguage, setLanguage, t} from './i18n/index.js';
 import {languages} from './i18n/languages.js';
 import {toolbox} from './toolbox.js';
-import {setupFunctions, syncFunctions} from './blocks/functions.js';
+import {setupFunctions} from './blocks/functions.js';
+import {restoreBlocks} from './serialization.js';
 
 export function applyBlocklyMessages() {
   const {blockly} = languages.get(getLanguage());
@@ -62,8 +63,7 @@ export function restoreWorkspace(container, id, snapshot) {
   Blockly.Events.disable();
   try {
     workspace = createWorkspace(container);
-    Blockly.serialization.workspaces.load(snapshot.blocks, workspace, {recordUndo: false});
-    syncFunctions(workspace);
+    restoreBlocks(workspace, snapshot.blocks);
     workspace.setScale(snapshot.scale);
     Blockly.svgResize(workspace);
     workspace.scroll(snapshot.scrollX, snapshot.scrollY);

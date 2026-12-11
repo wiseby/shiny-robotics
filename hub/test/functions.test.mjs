@@ -8,7 +8,9 @@ import {
 import {blocks as hub} from '../src/blocks/hub.js';
 import {blocks as tasks} from '../src/blocks/tasks.js';
 import {workspaceToHubProgram} from '../src/generators/hub-json.js';
-import {applyBlocklyMessages, createWorkspace} from '../src/localized-workspace.js';
+import {init, persistLanguage, setLanguage} from '../src/i18n/index.js';
+import {applyBlocklyMessages, createWorkspace, restoreWorkspace, snapshotWorkspace} from '../src/localized-workspace.js';
+import {load, save} from '../src/serialization.js';
 
 applyBlocklyMessages();
 Blockly.common.defineBlocks({...hub, ...tasks, ...functions});
@@ -113,7 +115,7 @@ test('updates names and input order without moving values to other parameters', 
   assert.equal(call.getInput('ARG_first'), null);
   assert.equal(first.getParent(), null);
   first.dispose();
-  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /inside the function/);
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /no longer defined/);
 });
 
 test('preserves connected calls when a function is deleted and restored', (t) => {
@@ -166,7 +168,7 @@ test('rejects recursive definitions and parameter references in another function
   assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /inside the function/);
 });
 
-test('the rendered Functions flyout follows edits in the parameter mutator', async (t) => {
+function renderedWorkspace(t) {
   const {window} = new JSDOM('<div id="blocks"></div>', {pretendToBeVisual: true, url: 'http://localhost'});
   const globals = ['document', 'HTMLElement', 'Element', 'SVGElement', 'Node', 'DOMParser', 'XMLSerializer'];
   const original = Object.fromEntries([...globals, 'window'].map((name) => [name, globalThis[name]]));
@@ -176,12 +178,29 @@ test('the rendered Functions flyout follows edits in the parameter mutator', asy
   window.SVGElement.prototype.getBBox = () => ({x: 0, y: 0, width: 100, height: 100});
   t.mock.method(globalThis, 'fetch', async () => new Response(new ArrayBuffer(0)));
 
-  const workspace = createWorkspace(document.getElementById('blocks'));
+  const container = document.getElementById('blocks');
+  let workspace;
   t.after(() => {
-    workspace.dispose();
+    workspace?.dispose();
     window.close();
     Object.assign(globalThis, original);
+    setLanguage('en');
+    applyBlocklyMessages();
   });
+  return {
+    open(language, snapshot) {
+      workspace?.dispose();
+      workspace = undefined;
+      if (language === undefined) init();
+      else setLanguage(language);
+      workspace = snapshot ? restoreWorkspace(container, language, snapshot) : createWorkspace(container);
+      return workspace;
+    },
+  };
+}
+
+test('the rendered Functions flyout follows edits in the parameter mutator', async (t) => {
+  const workspace = renderedWorkspace(t).open();
   const category = workspace.getToolbox().getToolboxItems().find((item) => item.getName() === 'Functions');
   workspace.getToolbox().setSelectedItem(category);
   const definition = workspace.newBlock(definitionType);
@@ -228,4 +247,120 @@ test('the rendered Functions flyout follows edits in the parameter mutator', asy
   workspace.undo();
   assert.equal(placedCall.getInputTargetBlock(input), value);
   assert.equal(workspaceToHubProgram(workspace, 'demo').steps[0].function_id, definition.id);
+});
+
+test('reload and language switching preserve generated functions, values and display names', (t) => {
+  const fixture = renderedWorkspace(t);
+  const workspace = fixture.open();
+  const outer = define(workspace, 'Mät avstånd', ['längd', 'tid']);
+  const inner = define(workspace, 'Pause', ['duration']);
+  const invoke = fromFlyout(workspace, callType, outer.id);
+  const nested = fromFlyout(workspace, callType, inner.id);
+  const value = number(workspace, 25);
+  const context = fromFlyout(workspace, parameterType, outer.id, 'tid');
+  connect(invoke, 'ARG_längd', number(workspace, 8));
+  connect(invoke, 'ARG_tid', value);
+  connect(outer, 'BODY', nested);
+  connect(nested, 'ARG_duration', context);
+  outer.setParameters([{id: 'tid', name: 'sekunder'}, {id: 'längd', name: 'längd'}]);
+  outer.setFieldValue('Mät igen', 'NAME');
+  syncFunctions(workspace);
+  const expected = workspaceToHubProgram(workspace, 'mätprogram');
+  const ids = {outer: outer.id, inner: inner.id, call: invoke.id, reference: context.id, value: value.id};
+  save(workspace, 'mätprogram');
+  setLanguage('sv');
+  persistLanguage();
+
+  const reloaded = fixture.open();
+  assert.equal(load(reloaded), 'mätprogram');
+  const assertRestored = (restored) => {
+    assert.deepEqual(workspaceToHubProgram(restored, 'mätprogram'), expected);
+    assert.equal(restored.getBlockById(ids.outer).getFieldValue('NAME'), 'Mät igen');
+    assert.equal(restored.getBlockById(ids.inner).getFieldValue('NAME'), 'Pause');
+    const restoredCall = restored.getBlockById(ids.call);
+    assert.deepEqual(restoredCall.inputList.slice(1).map(({name}) => name), ['ARG_tid', 'ARG_längd']);
+    assert.equal(restoredCall.getInputTargetBlock('ARG_tid').id, ids.value);
+    assert.equal(restored.getBlockById(ids.reference).getFieldValue('PARAMETER'), 'sekunder');
+  };
+  assertRestored(reloaded);
+  assert.match(reloaded.getBlockById(ids.call).toString(), /Anropa funktion Mät igen/);
+  assert.match(reloaded.getBlockById(ids.outer).toString(), /Definiera funktion/);
+  assert.ok(reloaded.getToolbox().getToolboxItems().some((item) => item.getName() === 'Funktioner'));
+
+  const english = fixture.open('en', snapshotWorkspace(reloaded));
+  assertRestored(english);
+  assert.match(english.getBlockById(ids.call).toString(), /Call function Mät igen/);
+  const reordered = snapshotWorkspace(english);
+  reordered.blocks.blocks.blocks.reverse();
+  const swedish = fixture.open('sv', reordered);
+  assertRestored(swedish);
+  assert.match(swedish.getBlockById(ids.call).toString(), /Anropa funktion Mät igen/);
+});
+
+test('switching languages preserves a deleted definition in Undo and keeps its call connected', async (t) => {
+  const fixture = renderedWorkspace(t);
+  const workspace = fixture.open();
+  const definition = define(workspace, 'Beep', ['duration']);
+  const call = fromFlyout(workspace, callType, definition.id);
+  const value = number(workspace, 5);
+  connect(call, 'ARG_duration', value);
+  const expected = workspaceToHubProgram(workspace, 'demo');
+  const {id: definitionId} = definition;
+  const {id: callId} = call;
+  const {id: valueId} = value;
+  workspace.clearUndo();
+  const removed = new Promise((resolve) => workspace.addChangeListener((event) => {
+    if (event.type === Blockly.Events.BLOCK_DELETE && event.blockId === definitionId) resolve();
+  }));
+  definition.dispose();
+  await removed;
+  save(workspace, 'demo');
+  const swedish = fixture.open('sv', snapshotWorkspace(workspace));
+  assert.equal(swedish.getBlockById(definitionId), null);
+  const restoredCall = swedish.getBlockById(callId);
+  assert.equal(restoredCall.getInputTargetBlock('ARG_duration').id, valueId);
+  assert.match(restoredCall.getIcon(Blockly.icons.WarningIcon.TYPE).getText(), /Okänd funktion/);
+  assert.throws(() => workspaceToHubProgram(swedish, 'demo'), /Okänd funktion/);
+  swedish.undo();
+  assert.deepEqual(workspaceToHubProgram(swedish, 'demo'), expected);
+  const reloaded = fixture.open('en');
+  assert.equal(load(reloaded), 'demo');
+  assert.equal(reloaded.getBlockById(callId).getInputTargetBlock('ARG_duration').id, valueId);
+  assert.throws(() => workspaceToHubProgram(reloaded, 'demo'), /Unknown function/);
+});
+
+test('a removed parameter reference survives reload and shows its localized warning', (t) => {
+  const fixture = renderedWorkspace(t);
+  const workspace = fixture.open();
+  const definition = define(workspace, 'Pause', ['duration']);
+  const wait = workspace.newBlock('hub_wait');
+  const reference = fromFlyout(workspace, parameterType, definition.id, 'duration');
+  connect(definition, 'BODY', wait);
+  connect(wait, 'DURATION', reference);
+  definition.setParameters([]);
+  save(workspace, 'demo');
+
+  const swedish = fixture.open('sv');
+  assert.equal(load(swedish), 'demo');
+  const restored = swedish.getBlockById(reference.id);
+  assert.equal(restored.getParent().id, wait.id);
+  assert.equal(restored.reference.functionId, definition.id);
+  assert.equal(restored.reference.parameterId, 'duration');
+  assert.equal(restored.getFieldValue('PARAMETER'), 'duration');
+  assert.match(restored.getIcon(Blockly.icons.WarningIcon.TYPE).getText(), /Parametern "duration" är inte längre definierad/);
+  assert.throws(() => workspaceToHubProgram(swedish, 'demo'), /Parametern "duration" är inte längre definierad/);
+});
+
+test('older robot-only workspaces still migrate through local storage', (t) => {
+  const fixture = renderedWorkspace(t);
+  const workspace = fixture.open();
+  workspace.newBlock('robot_task');
+  window.localStorage.setItem('shinyRoboticsWorkspace', JSON.stringify(Blockly.serialization.workspaces.save(workspace)));
+  const migrated = fixture.open();
+  assert.equal(load(migrated), 'my-first-program');
+  const program = workspaceToHubProgram(migrated, 'my-first-program');
+  assert.equal(program.steps[0].op, 'execute_on_robot');
+  assert.deepEqual(program.steps[0].program.tasks, [{id: 'main', steps: []}]);
+  assert.equal(Object.hasOwn(program, 'functions'), false);
+  assert.ok(window.localStorage.getItem('shinyRoboticsHubWorkspaceV1'));
 });
