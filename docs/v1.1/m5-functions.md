@@ -106,6 +106,24 @@ The generator checks missing inputs, unresolved calls, recursive definitions,
 expanded nesting and expansion size. Robot parallel branches retain their
 existing nesting restriction after expansion.
 
+### M5.4 follow-up — Robot function local variables
+
+The Functions toolbox provides **Set local variable** and **Get local
+variable** blocks. Use the same name on both blocks and set a value before
+reading it. Inside **Slowly increase speed**, set local `speed` to the starting
+speed parameter, use **Get local variable speed** in a value-input motor
+block, then set `speed` to its current value plus an increment before the
+next motor command.
+
+Each robot function call starts with an empty local scope. Reassignment
+changes subsequent reads. Each parallel branch starts with a copy of the
+values set before the split, and branch assignments stay within that branch.
+Nested calls receive their arguments and start their own local scope.
+Local values are expressions resolved through the existing robot template
+path. Blockly expands Set and Get into the values used by robot operations.
+The blocks persist through the existing workspace serializer and have English
+and Swedish labels and validation messages.
+
 ## M5.5 — Persistence and internationalisation
 
 Browser reload and language switching share the same Blockly block restore
@@ -132,6 +150,7 @@ Undo across a language switch and migration of a robot-only save.
 - [x] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
 - [x] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
   - [x] **M5.4 follow-up** Add robot function definitions and calls inside Robot Tasks.
+  - [x] **M5.4 follow-up** Add per-call local variables to robot functions.
 - [x] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
 - [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.
 - [ ] **M5.7 Integration and release acceptance** Run end-to-end checks.

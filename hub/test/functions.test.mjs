@@ -4,7 +4,7 @@ import * as Blockly from 'blockly';
 import {JSDOM} from 'jsdom';
 import {
   argumentInput, blocks as functions, callType, definitionType, functionsFlyout, parameterType, syncFunctions,
-  robotCallType, robotDefinitionType,
+  robotCallType, robotDefinitionType, robotLocalGetType, robotLocalSetType,
 } from '../src/blocks/functions.js';
 import {blocks as hub} from '../src/blocks/hub.js';
 import {blocks as motors} from '../src/blocks/motors.js';
@@ -47,6 +47,100 @@ function number(workspace, value) {
   block.setFieldValue(value, 'VALUE');
   return block;
 }
+
+function local(workspace, type, name, value) {
+  const block = workspace.newBlock(type);
+  block.setFieldValue(name, 'NAME');
+  if (value) connect(block, 'VALUE', value);
+  return block;
+}
+
+function stack(owner, input, ...blocks) {
+  connect(owner, input, blocks[0]);
+  for (let index = 1; index < blocks.length; index++) {
+    blocks[index - 1].nextConnection.connect(blocks[index].previousConnection);
+  }
+}
+
+test('robot function locals can be reassigned without changing earlier motor steps or other calls', (t) => {
+  const workspace = workspaceFor(t);
+  const ramp = define(workspace, 'Slowly increase speed', ['start'], robotDefinitionType);
+  const start = local(workspace, robotLocalSetType, 'speed',
+    fromFlyout(workspace, parameterType, ramp.id, 'start'));
+  const add = workspace.newBlock('hub_arithmetic');
+  connect(add, 'LEFT', local(workspace, robotLocalGetType, 'speed'));
+  connect(add, 'RIGHT', number(workspace, 10));
+  const increment = local(workspace, robotLocalSetType, 'speed', add);
+  const speedStep = () => {
+    const speed = workspace.newBlock('robot_motor_set_speed_value');
+    connect(speed, 'MOTOR', number(workspace, 0));
+    connect(speed, 'SPEED', local(workspace, robotLocalGetType, 'speed'));
+    return speed;
+  };
+  stack(ramp, 'BODY', start, speedStep(), increment, speedStep());
+  const container = workspace.newBlock('hub_robot');
+  const task = workspace.newBlock('robot_task');
+  connect(container, 'TASKS', task);
+  const first = fromFlyout(workspace, robotCallType, ramp.id);
+  const second = fromFlyout(workspace, robotCallType, ramp.id);
+  stack(task, 'BODY', first, second);
+  connect(first, 'ARG_start', number(workspace, 20));
+  connect(second, 'ARG_start', number(workspace, 40));
+
+  const program = workspaceToHubProgram(workspace, 'ramp');
+  assert.deepEqual(program.steps[0].program.tasks[0].steps, [20, 40].flatMap((base) => [
+    {op: 'motor.set_speed', motor: 0, speed: base},
+    {op: 'motor.set_speed', motor: 0, speed: {operator: 'add', left: base, right: 10}},
+  ]));
+  const restored = workspaceFor(t);
+  Blockly.serialization.workspaces.load(Blockly.serialization.workspaces.save(workspace), restored);
+  syncFunctions(restored);
+  assert.deepEqual(workspaceToHubProgram(restored, 'ramp'), program);
+});
+
+test('parallel branches and nested robot calls isolate local assignments', (t) => {
+  const workspace = workspaceFor(t);
+  const outer = define(workspace, 'Outer', [], robotDefinitionType);
+  const inner = define(workspace, 'Inner', [], robotDefinitionType);
+  const setTime = (value) => local(workspace, robotLocalSetType, 'time', number(workspace, value));
+  const waitOnTime = () => {
+    const wait = workspace.newBlock('robot_wait_value');
+    connect(wait, 'DURATION', local(workspace, robotLocalGetType, 'time'));
+    return wait;
+  };
+  stack(inner, 'BODY', setTime(1), waitOnTime());
+  const parallel = workspace.newBlock('robot_parallel');
+  stack(parallel, 'BRANCH_A', setTime(3), waitOnTime());
+  connect(parallel, 'BRANCH_B', waitOnTime());
+  stack(outer, 'BODY', setTime(2), fromFlyout(workspace, robotCallType, inner.id), parallel, waitOnTime());
+  const container = workspace.newBlock('hub_robot');
+  const task = workspace.newBlock('robot_task');
+  connect(container, 'TASKS', task);
+  connect(task, 'BODY', fromFlyout(workspace, robotCallType, outer.id));
+
+  const wait = (ms) => ({op: 'wait', duration_ms: ms});
+  assert.deepEqual(workspaceToHubProgram(workspace, 'branch').steps[0].program.tasks[0].steps, [
+    wait(1), {op: 'parallel', branches: [{steps: [wait(3)]}, {steps: [wait(2)]}]}, wait(2),
+  ]);
+});
+
+test('rejects locals outside robot functions and reads before assignment', (t) => {
+  const workspace = workspaceFor(t);
+  const definition = define(workspace, 'Pause', [], robotDefinitionType);
+  const wait = workspace.newBlock('robot_wait_value');
+  connect(definition, 'BODY', wait);
+  connect(wait, 'DURATION', local(workspace, robotLocalGetType, 'duration'));
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /Set local variable "duration" before reading it/);
+  wait.dispose();
+  connect(definition, 'BODY', local(workspace, robotLocalSetType, ' ', number(workspace, 1)));
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /Enter a local variable name/);
+  definition.dispose();
+  const container = workspace.newBlock('hub_robot');
+  const task = workspace.newBlock('robot_task');
+  connect(container, 'TASKS', task);
+  connect(task, 'BODY', local(workspace, robotLocalSetType, 'duration', number(workspace, 1)));
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /belong inside a robot function/);
+});
 
 test('robot tasks call robot functions with inline motor steps and separate argument values', (t) => {
   const workspace = workspaceFor(t);

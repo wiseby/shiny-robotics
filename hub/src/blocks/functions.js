@@ -7,6 +7,8 @@ export const definitionType = 'hub_function';
 export const callType = 'hub_call';
 export const robotDefinitionType = 'robot_function';
 export const robotCallType = 'robot_call';
+export const robotLocalSetType = 'robot_set_local';
+export const robotLocalGetType = 'robot_get_local';
 export const parameterType = 'hub_parameter';
 export const argumentInput = (id) => `ARG_${id}`;
 
@@ -122,6 +124,24 @@ export const blocks = {
     definitionBlock(robotDefinitionType, 'DEFINE_ROBOT_FUNCTION', 'ROBOT_FUNCTION_DEFAULT', 'RobotStep',
       'DEFINE_ROBOT_FUNCTION_HELP'),
     {
+      type: robotLocalSetType, colour,
+      message0: '%{BKY_SHINY_ROBOT_SET_LOCAL}',
+      args0: [
+        {type: 'field_input', name: 'NAME', text: '%{BKY_SHINY_ROBOT_LOCAL_DEFAULT}'},
+        {type: 'input_value', name: 'VALUE', check: 'HubValue'},
+      ],
+      inputsInline: true,
+      previousStatement: 'RobotStep', nextStatement: 'RobotStep',
+      tooltip: '%{BKY_SHINY_ROBOT_SET_LOCAL_HELP}',
+    },
+    {
+      type: robotLocalGetType, colour,
+      message0: '%{BKY_SHINY_ROBOT_GET_LOCAL}',
+      args0: [{type: 'field_input', name: 'NAME', text: '%{BKY_SHINY_ROBOT_LOCAL_DEFAULT}'}],
+      output: 'HubValue',
+      tooltip: '%{BKY_SHINY_ROBOT_GET_LOCAL_HELP}',
+    },
+    {
       type: 'hub_parameter_list', colour,
       message0: '%{BKY_SHINY_PARAMETERS} %1',
       args0: [{type: 'input_statement', name: 'PARAMETERS', check: 'HubParameterRow'}],
@@ -227,6 +247,12 @@ export function syncFunctions(workspace) {
         block.setWarningText(t('validation.unknownParameter', {name: block.reference.name}));
       }
     }
+    for (const type of [robotLocalSetType, robotLocalGetType]) {
+      for (const block of workspace.getBlocksByType(type, false)) {
+        const inScope = block.getRootBlock().type === robotDefinitionType;
+        block.setWarningText(inScope ? null : t('validation.robotLocalScope'));
+      }
+    }
   } finally {
     Blockly.Events.enable();
   }
@@ -236,6 +262,8 @@ export function functionsFlyout(workspace) {
   return [
     {kind: 'block', type: definitionType},
     {kind: 'block', type: robotDefinitionType},
+    {kind: 'block', type: robotLocalSetType},
+    {kind: 'block', type: robotLocalGetType},
     ...functionDefinitions(workspace, true).flatMap((definition) => {
       const extraState = signature(definition);
       return [

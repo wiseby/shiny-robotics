@@ -135,6 +135,11 @@ export default {
     CONTROL: "Control",
   },
   blocks: {
+    ROBOT_SET_LOCAL: "Set local variable %1 to %2",
+    ROBOT_GET_LOCAL: "Get local variable %1",
+    ROBOT_LOCAL_DEFAULT: "speed",
+    ROBOT_SET_LOCAL_HELP: "Set a value for this call to the robot function.",
+    ROBOT_GET_LOCAL_HELP: "Read a local value set earlier in this robot function.",
     DEFINE_ROBOT_FUNCTION: "Define robot function",
     ROBOT_FUNCTION_DEFAULT: "my robot function",
     DEFINE_ROBOT_FUNCTION_HELP: "Put motor, wait and other robot steps directly in this function. Call it inside a Robot Task.",
@@ -216,6 +221,9 @@ export default {
     generic: "Something went wrong. See Messages for details.",
   },
   validation: {
+    robotLocalScope: "Local variables belong inside a robot function.",
+    robotLocalName: "Enter a local variable name.",
+    robotLocalUnset: "Set local variable \"{name}\" before reading it.",
     robotExpansionLimit: "Robot functions expand to too many steps or values. Use fewer calls or smaller functions.",
     functionName: "Enter a function name.",
     duplicateFunction: "Function name \"{name}\" is already in use.",

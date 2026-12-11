@@ -135,6 +135,11 @@ export default {
     CONTROL: "Styrning",
   },
   blocks: {
+    ROBOT_SET_LOCAL: "Sätt lokal variabel %1 till %2",
+    ROBOT_GET_LOCAL: "Läs lokal variabel %1",
+    ROBOT_LOCAL_DEFAULT: "hastighet",
+    ROBOT_SET_LOCAL_HELP: "Spara ett värde för det här anropet till robotfunktionen.",
+    ROBOT_GET_LOCAL_HELP: "Läs ett lokalt värde som har satts tidigare i robotfunktionen.",
     DEFINE_ROBOT_FUNCTION: "Definiera robotfunktion",
     ROBOT_FUNCTION_DEFAULT: "min robotfunktion",
     DEFINE_ROBOT_FUNCTION_HELP: "Lägg motorblock, väntan och andra robotsteg direkt i funktionen. Anropa den i en robotuppgift.",
@@ -216,6 +221,9 @@ export default {
     generic: "Något gick fel. Se Meddelanden för mer information.",
   },
   validation: {
+    robotLocalScope: "Lokala variabler hör hemma i en robotfunktion.",
+    robotLocalName: "Ange ett namn för den lokala variabeln.",
+    robotLocalUnset: "Sätt den lokala variabeln \"{name}\" innan du läser den.",
     robotExpansionLimit: "Robotfunktionerna ger för många steg eller värden. Använd färre anrop eller mindre funktioner.",
     functionName: "Ange ett funktionsnamn.",
     duplicateFunction: "Funktionsnamnet \"{name}\" används redan.",

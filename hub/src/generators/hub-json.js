@@ -2,7 +2,7 @@ import {t} from '../i18n/index.js';
 import {robotProgram, robotSteps} from './program-json.js';
 import {validateProgram} from '../validation/program.js';
 import {
-  argumentInput, callType, definitionType, parameterType, robotDefinitionType,
+  argumentInput, callType, definitionType, parameterType, robotDefinitionType, robotLocalGetType,
 } from '../blocks/functions.js';
 
 function* chain(firstBlock) {
@@ -127,13 +127,25 @@ function robotExpansion(functions, signatures) {
     return value;
   }
   function body(definition, scope, chain, inBranch) {
-    return robotSteps(definition.getInputTargetBlock('BODY'),
-      (owner, input, expected) => checkExpression(readValue(owner, input, expected, 0, scope)),
-      context(chain), inBranch);
+    const frame = robotScope(chain, {...scope, locals: new Map()});
+    return robotSteps(definition.getInputTargetBlock('BODY'), frame.readValue, frame.expansion, inBranch);
   }
-  function context(chain) {
+  function robotScope(chain, scope) {
+    return {
+      readValue: (owner, input, expected) => checkExpression(readValue(owner, input, expected, 0, scope)),
+      expansion: context(chain, scope),
+    };
+  }
+  function context(chain, scope) {
     return {
       visit,
+      branch: scope ? () => robotScope(chain, {...scope, locals: new Map(scope.locals)}) : undefined,
+      assign(block, read) {
+        if (!scope) throw new Error(t('validation.robotLocalScope'));
+        const name = localName(block);
+        const value = read(block, 'VALUE');
+        scope.locals.set(name, value);
+      },
       call(block, read, inBranch) {
         const id = block.signature.functionId;
         const definition = functions.get(id);
@@ -176,6 +188,12 @@ function variableName(block) {
   return name;
 }
 
+function localName(block) {
+  const name = block.getFieldValue('NAME').trim();
+  if (!name) throw new Error(t('validation.robotLocalName'));
+  return name;
+}
+
 function readValue(block, input, expected, depth, scope) {
   checkDepth(depth);
   const target = block.getInputTargetBlock(input);
@@ -195,6 +213,12 @@ function readValue(block, input, expected, depth, scope) {
 function expression(block, depth, scope) {
   const read = (input) => readValue(block, input, undefined, depth + 1, scope);
   switch (block.type) {
+    case robotLocalGetType: {
+      if (!scope?.locals) throw new Error(t('validation.robotLocalScope'));
+      const name = localName(block);
+      if (!scope.locals.has(name)) throw new Error(t('validation.robotLocalUnset', {name}));
+      return scope.locals.get(name);
+    }
     case parameterType: {
       const {functionId, parameterId} = block.reference;
       if (!scope || scope.id !== functionId) {

@@ -1,5 +1,5 @@
 import {t} from '../i18n/index.js';
-import {robotCallType} from '../blocks/functions.js';
+import {robotCallType, robotLocalSetType} from '../blocks/functions.js';
 export function workspaceToProgram(workspace) {
   return robotProgram(workspace.getTopBlocks(true), 'my-first-program');
 }
@@ -27,7 +27,10 @@ export function robotSteps(firstBlock, readValue, expansion, inBranch = false) {
   const steps = [];
   for (let block = firstBlock; block; block = block.getNextBlock()) {
     expansion?.visit();
-    if (block.type === robotCallType && expansion) {
+    if (block.type === robotLocalSetType) {
+      if (!expansion) throw new Error(t('validation.robotLocalScope'));
+      expansion.assign(block, readValue);
+    } else if (block.type === robotCallType && expansion) {
       steps.push(...expansion.call(block, readValue, inBranch));
     } else {
       steps.push(blockToOperation(block, readValue, expansion, inBranch));
@@ -66,9 +69,12 @@ function blockToOperation(block, readValue, expansion, inBranch) {
       if (expansion && inBranch) throw new Error(t('programValidation.nested_parallel'));
       return {
         op: 'parallel',
-        branches: ['BRANCH_A', 'BRANCH_B'].map((input) => ({
-          steps: robotSteps(block.getInputTargetBlock(input), readValue, expansion, true),
-        })),
+        branches: ['BRANCH_A', 'BRANCH_B'].map((input) => {
+          const branch = expansion?.branch?.() ?? {readValue, expansion};
+          return {
+            steps: robotSteps(block.getInputTargetBlock(input), branch.readValue, branch.expansion, true),
+          };
+        }),
       };
     default:
       throw new Error(t('validation.unsupportedBlock', {type: block.type}));
