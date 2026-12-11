@@ -135,6 +135,10 @@ export default {
     CONTROL: "Control",
   },
   blocks: {
+    DEFINE_ROBOT_FUNCTION: "Define robot function",
+    ROBOT_FUNCTION_DEFAULT: "my robot function",
+    DEFINE_ROBOT_FUNCTION_HELP: "Put motor, wait and other robot steps directly in this function. Call it inside a Robot Task.",
+    CALL_ROBOT_FUNCTION: "Call robot function",
     DEFINE_FUNCTION: "Define function",
     DEFINE_FUNCTION_HELP: "Create a reusable sequence of steps. Open the gear menu to edit its parameters.",
     FUNCTION_DEFAULT: "my function",
@@ -212,6 +216,7 @@ export default {
     generic: "Something went wrong. See Messages for details.",
   },
   validation: {
+    robotExpansionLimit: "Robot functions expand to too many steps or values. Use fewer calls or smaller functions.",
     functionName: "Enter a function name.",
     duplicateFunction: "Function name \"{name}\" is already in use.",
     parameterName: "Function \"{name}\" needs unique, non-empty parameter names.",

@@ -1,7 +1,9 @@
 import {t} from '../i18n/index.js';
-import {robotProgram} from './program-json.js';
+import {robotProgram, robotSteps} from './program-json.js';
 import {validateProgram} from '../validation/program.js';
-import {argumentInput, callType, definitionType, parameterType} from '../blocks/functions.js';
+import {
+  argumentInput, callType, definitionType, parameterType, robotDefinitionType,
+} from '../blocks/functions.js';
 
 function* chain(firstBlock) {
   for (let block = firstBlock; block; block = block.getNextBlock()) yield block;
@@ -11,31 +13,24 @@ export function workspaceToHubProgram(workspace, programId) {
   if (!programId.trim()) throw new Error(t('validation.programId'));
   if (workspace.getAllBlocks(false).length > 1000) throw new Error(t('validation.blockLimit'));
   const top = workspace.getTopBlocks(false);
-  const roots = top.filter((block) => block.type !== definitionType);
+  const roots = top.filter((block) => ![definitionType, robotDefinitionType].includes(block.type));
   const definitions = top.filter((block) => block.type === definitionType);
+  const robotDefinitions = top.filter((block) => block.type === robotDefinitionType);
   if (roots.length > 1 || (roots.length === 1 && !roots[0].type.startsWith('hub_'))) {
     throw new Error(t('validation.root'));
   }
 
-  const functions = new Map();
-  const names = new Set();
   // Definitions are unordered semantically. Keep generated JSON independent of workspace load order.
   definitions.sort((left, right) => left.id === right.id ? 0 : left.id < right.id ? -1 : 1);
-  for (const definition of definitions) {
-    const name = definition.getFieldValue('NAME');
-    if (!name.trim()) throw new Error(t('validation.functionName'));
-    if (names.has(name)) throw new Error(t('validation.duplicateFunction', {name}));
-    names.add(name);
-    const parameterNames = new Set();
-    for (const parameter of definition.parameters) {
-      if (!parameter.name.trim() || parameterNames.has(parameter.name)) {
-        throw new Error(t('validation.parameterName', {name}));
-      }
-      parameterNames.add(parameter.name);
-    }
-    functions.set(definition.id, {id: definition.id, name, parameters: definition.parameters, body: []});
+  const signatures = readSignatures([...definitions, ...robotDefinitions]);
+  const functions = new Map(definitions.map(({id}) => [id, {...signatures.get(id), body: []}]));
+  const robotFunctions = new Map(robotDefinitions.map((definition) => [definition.id, definition]));
+  const expansion = robotExpansion(robotFunctions, signatures);
+  for (const definition of robotDefinitions) {
+    const scope = signatures.get(definition.id);
+    // Validate unused definitions with symbolic values for their own parameters.
+    expansion.body(definition, scope, [definition.id], false);
   }
-
   const dependencies = new Map();
   let containerCount = 0;
   function steps(firstBlock, depth, scope) {
@@ -48,19 +43,14 @@ export function workspaceToHubProgram(workspace, programId) {
           const target = functions.get(block.signature.functionId);
           if (!target) throw new Error(t('validation.unknownFunction'));
           if (scope) dependencies.get(scope.id).add(target.id);
-          const argumentsById = Object.fromEntries(target.parameters.map(({id, name}) => {
-            const input = argumentInput(id);
-            if (!block.getInputTargetBlock(input)) {
-              throw new Error(t('validation.missingArgument', {name, functionName: target.name}));
-            }
-            return [id, read(input)];
-          }));
+          const argumentsById = Object.fromEntries(callArguments(block, target, (_, input) => read(input)));
           return {op: 'call', function_id: target.id, arguments: argumentsById};
         }
         case 'hub_robot': {
           const tasks = [...chain(block.getInputTargetBlock('TASKS'))];
           const program = robotProgram(tasks, `${programId}-robot-${++containerCount}`,
-            (owner, input, expected) => readValue(owner, input, expected, depth + 1, scope));
+            (owner, input, expected) => readValue(owner, input, expected, depth + 1, scope),
+            expansion.context([]));
           const {errors} = validateProgram(program, {template: true});
           if (errors.length) {
             throw new Error(t('validation.container', {index: containerCount, message: errors[0].message}));
@@ -92,6 +82,72 @@ export function workspaceToHubProgram(workspace, programId) {
   checkCallCycles(functions, dependencies);
   if (functions.size) program.functions = [...functions.values()];
   return program;
+}
+
+function readSignatures(definitions) {
+  const names = new Set();
+  return new Map(definitions.map((definition) => {
+    const name = definition.getFieldValue('NAME');
+    if (!name.trim()) throw new Error(t('validation.functionName'));
+    if (names.has(name)) throw new Error(t('validation.duplicateFunction', {name}));
+    names.add(name);
+    const parameterNames = new Set();
+    for (const parameter of definition.parameters) {
+      if (!parameter.name.trim() || parameterNames.has(parameter.name)) {
+        throw new Error(t('validation.parameterName', {name}));
+      }
+      parameterNames.add(parameter.name);
+    }
+    return [definition.id, {id: definition.id, name, parameters: definition.parameters}];
+  }));
+}
+
+function callArguments(block, target, read) {
+  return target.parameters.map(({id, name}) => {
+    const input = argumentInput(id);
+    if (!block.getInputTargetBlock(input)) {
+      throw new Error(t('validation.missingArgument', {name, functionName: target.name}));
+    }
+    return [id, read(block, input)];
+  });
+}
+
+function robotExpansion(functions, signatures) {
+  // A small workspace can expand exponentially through repeated calls or arguments.
+  let remaining = 12000;
+  const visit = () => {
+    if (--remaining < 0) throw new Error(t('validation.robotExpansionLimit'));
+  };
+  function checkExpression(value, depth = 0) {
+    checkDepth(depth);
+    visit();
+    if (typeof value === 'object') {
+      for (const child of Object.values(value)) checkExpression(child, depth + 1);
+    }
+    return value;
+  }
+  function body(definition, scope, chain, inBranch) {
+    return robotSteps(definition.getInputTargetBlock('BODY'),
+      (owner, input, expected) => checkExpression(readValue(owner, input, expected, 0, scope)),
+      context(chain), inBranch);
+  }
+  function context(chain) {
+    return {
+      visit,
+      call(block, read, inBranch) {
+        const id = block.signature.functionId;
+        const definition = functions.get(id);
+        if (!definition) throw new Error(t('validation.unknownFunction'));
+        const target = signatures.get(id);
+        if (chain.includes(id)) throw new Error(t('validation.recursiveFunction', {name: target.name}));
+        checkDepth(chain.length + 1);
+        const bindings = new Map(callArguments(block, target, (owner, input) =>
+          checkExpression(read(owner, input))));
+        return body(definition, {...target, bindings}, [...chain, id], inBranch);
+      },
+    };
+  }
+  return {body, context};
 }
 
 function checkCallCycles(functions, dependencies) {
@@ -147,7 +203,7 @@ function expression(block, depth, scope) {
       if (!scope.parameters.some(({id}) => id === parameterId)) {
         throw new Error(t('validation.unknownParameter', {name: block.reference.name}));
       }
-      return {parameter: parameterId};
+      return scope.bindings?.get(parameterId) ?? {parameter: parameterId};
     }
     case 'hub_number': {
       const number = block.getFieldValue('VALUE');

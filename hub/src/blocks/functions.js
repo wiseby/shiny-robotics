@@ -5,6 +5,8 @@ const colour = 265;
 export const functionCategory = 'SHINY_FUNCTIONS';
 export const definitionType = 'hub_function';
 export const callType = 'hub_call';
+export const robotDefinitionType = 'robot_function';
+export const robotCallType = 'robot_call';
 export const parameterType = 'hub_parameter';
 export const argumentInput = (id) => `ARG_${id}`;
 
@@ -54,42 +56,29 @@ Blockly.Extensions.registerMutator('hub_function_signature', signatureMutator, f
   this.duplicateOf = null;
 }, ['hub_parameter_row']);
 
-export const blocks = {
-  ...Blockly.common.createBlockDefinitionsFromJsonArray([
-    {
-      type: definitionType, colour,
-      message0: '%{BKY_SHINY_DEFINE_FUNCTION} %1 %2',
-      args0: [
-        {type: 'field_input', name: 'NAME', text: '%{BKY_SHINY_FUNCTION_DEFAULT}'},
-        {type: 'field_label', name: 'PARAMETERS', text: ''},
-      ],
-      message1: '%{BKY_SHINY_FUNCTION_BODY} %1',
-      args1: [{type: 'input_statement', name: 'BODY', check: 'HubStep'}],
-      mutator: 'hub_function_signature',
-      tooltip: '%{BKY_SHINY_DEFINE_FUNCTION_HELP}',
-    },
-    {
-      type: 'hub_parameter_list', colour,
-      message0: '%{BKY_SHINY_PARAMETERS} %1',
-      args0: [{type: 'input_statement', name: 'PARAMETERS', check: 'HubParameterRow'}],
-      enableContextMenu: false,
-    },
-    {
-      type: 'hub_parameter_row', colour,
-      message0: '%{BKY_SHINY_PARAMETER} %1',
-      args0: [{type: 'field_input', name: 'NAME', text: '%{BKY_SHINY_PARAMETER_DEFAULT}'}],
-      previousStatement: 'HubParameterRow', nextStatement: 'HubParameterRow',
-      enableContextMenu: false,
-    },
-  ]),
+function definitionBlock(type, message, defaultName, stepCheck, help) {
+  return {
+    type, colour,
+    message0: `%{BKY_SHINY_${message}} %1 %2`,
+    args0: [
+      {type: 'field_input', name: 'NAME', text: `%{BKY_SHINY_${defaultName}}`},
+      {type: 'field_label', name: 'PARAMETERS', text: ''},
+    ],
+    message1: '%{BKY_SHINY_FUNCTION_BODY} %1',
+    args1: [{type: 'input_statement', name: 'BODY', check: stepCheck}],
+    mutator: 'hub_function_signature',
+    tooltip: `%{BKY_SHINY_${help}}`,
+  };
+}
 
-  [callType]: {
+function callBlock(label, stepCheck) {
+  return {
     init() {
       this.appendDummyInput('HEADER')
-        .appendField(t('blocks.CALL_FUNCTION'))
+        .appendField(t(label))
         .appendField(new Blockly.FieldLabel(''), 'FUNCTION');
-      this.setPreviousStatement(true, 'HubStep');
-      this.setNextStatement(true, 'HubStep');
+      this.setPreviousStatement(true, stepCheck);
+      this.setNextStatement(true, stepCheck);
       this.setColour(colour);
       this.signature = {functionId: '', name: '', parameters: []};
     },
@@ -124,7 +113,30 @@ export const blocks = {
       this.setFieldValue(signature.name, 'FUNCTION');
       this.signature = signature;
     },
-  },
+  };
+}
+
+export const blocks = {
+  ...Blockly.common.createBlockDefinitionsFromJsonArray([
+    definitionBlock(definitionType, 'DEFINE_FUNCTION', 'FUNCTION_DEFAULT', 'HubStep', 'DEFINE_FUNCTION_HELP'),
+    definitionBlock(robotDefinitionType, 'DEFINE_ROBOT_FUNCTION', 'ROBOT_FUNCTION_DEFAULT', 'RobotStep',
+      'DEFINE_ROBOT_FUNCTION_HELP'),
+    {
+      type: 'hub_parameter_list', colour,
+      message0: '%{BKY_SHINY_PARAMETERS} %1',
+      args0: [{type: 'input_statement', name: 'PARAMETERS', check: 'HubParameterRow'}],
+      enableContextMenu: false,
+    },
+    {
+      type: 'hub_parameter_row', colour,
+      message0: '%{BKY_SHINY_PARAMETER} %1',
+      args0: [{type: 'field_input', name: 'NAME', text: '%{BKY_SHINY_PARAMETER_DEFAULT}'}],
+      previousStatement: 'HubParameterRow', nextStatement: 'HubParameterRow',
+      enableContextMenu: false,
+    },
+  ]),
+  [callType]: callBlock('blocks.CALL_FUNCTION', 'HubStep'),
+  [robotCallType]: callBlock('blocks.CALL_ROBOT_FUNCTION', 'RobotStep'),
 
   [parameterType]: {
     init() {
@@ -168,7 +180,7 @@ function remapDuplicates(definitions) {
         block.loadExtraState({...block.reference, functionId: definition.id,
           parameterId: ids.get(block.reference.parameterId) ?? block.reference.parameterId});
       }
-      if (block.type === callType && block.signature.functionId === oldId) {
+      if ([callType, robotCallType].includes(block.type) && block.signature.functionId === oldId) {
         // Preserve connected inputs while changing the copied call's parameter IDs.
         block.signature = {...block.signature, functionId: definition.id};
         const connections = new Map(block.signature.parameters.map(({id}) =>
@@ -186,16 +198,22 @@ function remapDuplicates(definitions) {
   }
 }
 
+function functionDefinitions(workspace, ordered = false) {
+  return [definitionType, robotDefinitionType].flatMap((type) => workspace.getBlocksByType(type, ordered));
+}
+
 export function syncFunctions(workspace) {
-  const definitions = workspace.getBlocksByType(definitionType, false);
+  const definitions = functionDefinitions(workspace);
   Blockly.Events.disable();
   try {
     remapDuplicates(definitions);
     const byId = new Map(definitions.map((definition) => [definition.id, definition]));
-    for (const block of workspace.getBlocksByType(callType, false)) {
+    const calls = [callType, robotCallType].flatMap((type) => workspace.getBlocksByType(type, false));
+    for (const block of calls) {
       const definition = byId.get(block.signature.functionId);
-      if (definition) block.setSignature(signature(definition));
-      block.setWarningText(definition ? null : t('validation.unknownFunction'));
+      const matches = definition && (definition.type === robotDefinitionType) === (block.type === robotCallType);
+      if (matches) block.setSignature(signature(definition));
+      block.setWarningText(matches ? null : t('validation.unknownFunction'));
     }
 
     for (const block of workspace.getBlocksByType(parameterType, false)) {
@@ -217,10 +235,11 @@ export function syncFunctions(workspace) {
 export function functionsFlyout(workspace) {
   return [
     {kind: 'block', type: definitionType},
-    ...workspace.getBlocksByType(definitionType, true).flatMap((definition) => {
+    {kind: 'block', type: robotDefinitionType},
+    ...functionDefinitions(workspace, true).flatMap((definition) => {
       const extraState = signature(definition);
       return [
-        {kind: 'block', type: callType, extraState},
+        {kind: 'block', type: definition.type === robotDefinitionType ? robotCallType : callType, extraState},
         ...extraState.parameters.map(({id, name}) => ({
           kind: 'block', type: parameterType,
           extraState: {functionId: definition.id, functionName: extraState.name, parameterId: id, name},

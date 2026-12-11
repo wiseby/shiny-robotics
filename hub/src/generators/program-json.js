@@ -1,36 +1,42 @@
 import {t} from '../i18n/index.js';
+import {robotCallType} from '../blocks/functions.js';
 export function workspaceToProgram(workspace) {
   return robotProgram(workspace.getTopBlocks(true), 'my-first-program');
 }
 
-export function robotProgram(tasks, programId, readValue) {
+export function robotProgram(tasks, programId, readValue, expansion) {
   return {
     format: 'shiny-robotics',
     version: 1,
     program_id: programId,
-    tasks: tasks.map((block, index) => taskToObject(block, index, readValue)),
+    tasks: tasks.map((block, index) => taskToObject(block, index, readValue, expansion)),
   };
 }
 
-function taskToObject(block, index, readValue) {
+function taskToObject(block, index, readValue, expansion) {
   if (block.type !== 'robot_task') {
     throw new Error(t('validation.topLevelTask'));
   }
   return {
     id: index === 0 ? 'main' : `task-${index + 1}`,
-    steps: statementToSteps(block.getInputTargetBlock('BODY'), readValue),
+    steps: robotSteps(block.getInputTargetBlock('BODY'), readValue, expansion),
   };
 }
 
-function statementToSteps(firstBlock, readValue) {
+export function robotSteps(firstBlock, readValue, expansion, inBranch = false) {
   const steps = [];
   for (let block = firstBlock; block; block = block.getNextBlock()) {
-    steps.push(blockToOperation(block, readValue));
+    expansion?.visit();
+    if (block.type === robotCallType && expansion) {
+      steps.push(...expansion.call(block, readValue, inBranch));
+    } else {
+      steps.push(blockToOperation(block, readValue, expansion, inBranch));
+    }
   }
   return steps;
 }
 
-function blockToOperation(block, readValue) {
+function blockToOperation(block, readValue, expansion, inBranch) {
   switch (block.type) {
     case 'robot_motor_set_speed':
       return {
@@ -57,10 +63,11 @@ function blockToOperation(block, readValue) {
     case 'robot_motor_move_value':
       return {op: block.getFieldValue('OP'), motor: readValue(block, 'MOTOR', 'motor ID')};
     case 'robot_parallel':
+      if (expansion && inBranch) throw new Error(t('programValidation.nested_parallel'));
       return {
         op: 'parallel',
         branches: ['BRANCH_A', 'BRANCH_B'].map((input) => ({
-          steps: statementToSteps(block.getInputTargetBlock(input), readValue),
+          steps: robotSteps(block.getInputTargetBlock(input), readValue, expansion, true),
         })),
       };
     default:

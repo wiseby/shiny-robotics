@@ -4,8 +4,11 @@ import * as Blockly from 'blockly';
 import {JSDOM} from 'jsdom';
 import {
   argumentInput, blocks as functions, callType, definitionType, functionsFlyout, parameterType, syncFunctions,
+  robotCallType, robotDefinitionType,
 } from '../src/blocks/functions.js';
 import {blocks as hub} from '../src/blocks/hub.js';
+import {blocks as motors} from '../src/blocks/motors.js';
+import {blocks as control} from '../src/blocks/control.js';
 import {blocks as tasks} from '../src/blocks/tasks.js';
 import {workspaceToHubProgram} from '../src/generators/hub-json.js';
 import {init, persistLanguage, setLanguage} from '../src/i18n/index.js';
@@ -13,7 +16,7 @@ import {applyBlocklyMessages, createWorkspace, restoreWorkspace, snapshotWorkspa
 import {load, save} from '../src/serialization.js';
 
 applyBlocklyMessages();
-Blockly.common.defineBlocks({...hub, ...tasks, ...functions});
+Blockly.common.defineBlocks({...hub, ...tasks, ...motors, ...control, ...functions});
 
 function workspaceFor(t) {
   const workspace = new Blockly.Workspace();
@@ -21,8 +24,8 @@ function workspaceFor(t) {
   return workspace;
 }
 
-function define(workspace, name, parameters = []) {
-  const definition = workspace.newBlock(definitionType);
+function define(workspace, name, parameters = [], type = definitionType) {
+  const definition = workspace.newBlock(type);
   definition.setFieldValue(name, 'NAME');
   definition.setParameters(parameters.map((name) => ({id: name, name})));
   return definition;
@@ -44,6 +47,103 @@ function number(workspace, value) {
   block.setFieldValue(value, 'VALUE');
   return block;
 }
+
+test('robot tasks call robot functions with inline motor steps and separate argument values', (t) => {
+  const workspace = workspaceFor(t);
+  const turn = define(workspace, 'Turn right', ['duration'], robotDefinitionType);
+  const move = define(workspace, 'Drive motor', ['time'], robotDefinitionType);
+  const nested = fromFlyout(workspace, robotCallType, move.id);
+  connect(turn, 'BODY', nested);
+  connect(nested, 'ARG_time', fromFlyout(workspace, parameterType, turn.id, 'duration'));
+  const forward = workspace.newBlock('robot_motor_forward');
+  const wait = workspace.newBlock('robot_wait_value');
+  const stop = workspace.newBlock('robot_motor_stop');
+  connect(move, 'BODY', forward);
+  forward.nextConnection.connect(wait.previousConnection);
+  wait.nextConnection.connect(stop.previousConnection);
+  connect(wait, 'DURATION', fromFlyout(workspace, parameterType, move.id, 'time'));
+
+  const container = workspace.newBlock('hub_robot');
+  const task = workspace.newBlock('robot_task');
+  connect(container, 'TASKS', task);
+  const turnA = fromFlyout(workspace, robotCallType, turn.id);
+  const turnB = fromFlyout(workspace, robotCallType, turn.id);
+  connect(task, 'BODY', turnA);
+  turnA.nextConnection.connect(turnB.previousConnection);
+  connect(turnA, 'ARG_duration', number(workspace, 500));
+  connect(turnB, 'ARG_duration', number(workspace, 250));
+
+  assert.deepEqual(turnA.previousConnection.getCheck(), ['RobotStep']);
+  assert.deepEqual(turn.getInput('BODY').connection.getCheck(), ['RobotStep']);
+  const program = workspaceToHubProgram(workspace, 'turn');
+  assert.equal(Object.hasOwn(program, 'functions'), false);
+  assert.deepEqual(program.steps[0].program.tasks[0].steps, [500, 250].flatMap((duration_ms) => [
+    {op: 'motor.forward', motor: 0}, {op: 'wait', duration_ms}, {op: 'motor.stop', motor: 0},
+  ]));
+  const restored = workspaceFor(t);
+  Blockly.serialization.workspaces.load(Blockly.serialization.workspaces.save(workspace), restored);
+  syncFunctions(restored);
+  assert.equal(restored.getBlockById(turnA.id).getInputTargetBlock('ARG_duration').id,
+    turnA.getInputTargetBlock('ARG_duration').id);
+  assert.deepEqual(workspaceToHubProgram(restored, 'turn'), program);
+});
+
+test('robot functions can use a Hub function parameter supplied by a robot task', (t) => {
+  const workspace = workspaceFor(t);
+  const outer = define(workspace, 'Hub sequence', ['delay']);
+  const robot = define(workspace, 'Pico delay', ['duration'], robotDefinitionType);
+  const wait = workspace.newBlock('robot_wait_value');
+  connect(robot, 'BODY', wait);
+  connect(wait, 'DURATION', fromFlyout(workspace, parameterType, robot.id, 'duration'));
+  const container = workspace.newBlock('hub_robot');
+  const task = workspace.newBlock('robot_task');
+  connect(outer, 'BODY', container);
+  connect(container, 'TASKS', task);
+  const robotCall = fromFlyout(workspace, robotCallType, robot.id);
+  connect(task, 'BODY', robotCall);
+  connect(robotCall, 'ARG_duration', fromFlyout(workspace, parameterType, outer.id, 'delay'));
+  const hubCall = fromFlyout(workspace, callType, outer.id);
+  connect(hubCall, 'ARG_delay', number(workspace, 10));
+  const program = workspaceToHubProgram(workspace, 'delays');
+  assert.equal(program.functions.length, 1);
+  assert.deepEqual(program.functions[0].body[0].program.tasks[0].steps, [
+    {op: 'wait', duration_ms: {parameter: 'delay'}},
+  ]);
+});
+
+test('robot function validation rejects recursion, missing arguments and parallel nesting', (t) => {
+  const workspace = workspaceFor(t);
+  const first = define(workspace, 'First robot function', [], robotDefinitionType);
+  const second = define(workspace, 'Second robot function', ['duration'], robotDefinitionType);
+  const call = fromFlyout(workspace, robotCallType, second.id);
+  connect(first, 'BODY', call);
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /Connect an argument for "duration"/);
+  connect(call, 'ARG_duration', number(workspace, 5));
+  const cycle = fromFlyout(workspace, robotCallType, first.id);
+  connect(second, 'BODY', cycle);
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /Recursive function call/);
+  cycle.dispose();
+  const parallel = workspace.newBlock('robot_parallel');
+  const inner = workspace.newBlock('robot_parallel');
+  first.getInput('BODY').connection.disconnect();
+  connect(first, 'BODY', parallel);
+  connect(parallel, 'BRANCH_A', call);
+  connect(second, 'BODY', inner);
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /parallel/i);
+});
+
+test('limits robot expansion even when repeated calls have empty bodies', (t) => {
+  const workspace = workspaceFor(t);
+  let target = define(workspace, 'Empty', [], robotDefinitionType);
+  for (let index = 0; index < 15; index++) {
+    const definition = define(workspace, `Double ${index}`, [], robotDefinitionType);
+    const first = fromFlyout(workspace, robotCallType, target.id);
+    connect(definition, 'BODY', first);
+    first.nextConnection.connect(fromFlyout(workspace, robotCallType, target.id).previousConnection);
+    target = definition;
+  }
+  assert.throws(() => workspaceToHubProgram(workspace, 'demo'), /expand to too many/);
+});
 
 test('generates nested calls and resolves parameter references in Hub and robot steps', (t) => {
   const workspace = workspaceFor(t);

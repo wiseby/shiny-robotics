@@ -84,6 +84,28 @@ out-of-scope parameter references before enabling Run. Blockly tests cover
 generation, editing and Undo, including the rendered mutator and flyout.
 M5.5 covers the full workspace persistence and language-switching checks.
 
+### M5.4 follow-up — Robot functions
+
+The approved follow-up adds **Define robot function** and **Call robot
+function** to the Functions toolbox. Put motor, timing and parallel blocks
+directly in the definition. Place its call in a Robot Task, a parallel branch
+or another robot function. For example, define **Turn right** with a
+`duration` parameter, use the parameter in a robot wait between movement
+and stop blocks, and call it from a Robot Task with `500`.
+
+Robot functions use the same persistent IDs, signature editor and read-only
+parameter blocks as Hub functions. The Blockly generator substitutes arguments
+at their points of use and expands calls into the enclosing robot step array.
+Global references and parameters supplied by an enclosing Hub function
+resolve through the existing Hub robot template rules. Robot function
+definitions and calls are workspace constructs. The generated Hub document
+uses the original Robot Program JSON v1 operations, so the Zero API, transport
+and Pico firmware use the existing execution path.
+
+The generator checks missing inputs, unresolved calls, recursive definitions,
+expanded nesting and expansion size. Robot parallel branches retain their
+existing nesting restriction after expansion.
+
 ## M5.5 — Persistence and internationalisation
 
 Browser reload and language switching share the same Blockly block restore
@@ -109,6 +131,7 @@ Undo across a language switch and migration of a robot-only save.
 - [x] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
 - [x] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
 - [x] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
+  - [x] **M5.4 follow-up** Add robot function definitions and calls inside Robot Tasks.
 - [x] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
 - [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.
 - [ ] **M5.7 Integration and release acceptance** Run end-to-end checks.

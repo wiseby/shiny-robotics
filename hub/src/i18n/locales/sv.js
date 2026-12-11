@@ -135,6 +135,10 @@ export default {
     CONTROL: "Styrning",
   },
   blocks: {
+    DEFINE_ROBOT_FUNCTION: "Definiera robotfunktion",
+    ROBOT_FUNCTION_DEFAULT: "min robotfunktion",
+    DEFINE_ROBOT_FUNCTION_HELP: "Lägg motorblock, väntan och andra robotsteg direkt i funktionen. Anropa den i en robotuppgift.",
+    CALL_ROBOT_FUNCTION: "Anropa robotfunktion",
     DEFINE_FUNCTION: "Definiera funktion",
     DEFINE_FUNCTION_HELP: "Skapa en följd av steg som kan återanvändas. Öppna kugghjulsmenyn för att redigera parametrarna.",
     FUNCTION_DEFAULT: "min funktion",
@@ -212,6 +216,7 @@ export default {
     generic: "Något gick fel. Se Meddelanden för mer information.",
   },
   validation: {
+    robotExpansionLimit: "Robotfunktionerna ger för många steg eller värden. Använd färre anrop eller mindre funktioner.",
     functionName: "Ange ett funktionsnamn.",
     duplicateFunction: "Funktionsnamnet \"{name}\" används redan.",
     parameterName: "Funktionen \"{name}\" behöver unika parameternamn som inte är tomma.",
