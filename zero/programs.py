@@ -4,9 +4,11 @@ import math
 import operator
 import re
 from copy import deepcopy
+from graphlib import CycleError, TopologicalSorter
 
 MAX_DEPTH = 64
 MAX_INTEGER_BITS = 8192
+MAX_CALL_DEPTH = 32
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ARITHMETIC = {
     "add": operator.add, "sub": operator.sub, "mul": operator.mul,
@@ -68,21 +70,26 @@ def check_depth(value, path="", depth=0):
             check_depth(child, pointer(path, index), depth + 1)
 
 
-def expression(value, path):
+def expression(value, path, parameters=frozenset()):
     if scalar(value):
         return
     if isinstance(value, dict):
         if value.keys() == {"var"} and variable_name(value["var"]):
             return
+        if value.keys() == {"parameter"}:
+            parameter = value["parameter"]
+            if not identifier(parameter) or parameter not in parameters:
+                invalid(pointer(path, "parameter"), "Expected a parameter ID in the current function")
+            return
         op = value.get("operator")
         if op == "not" and value.keys() == {"operator", "operand"}:
-            expression(value["operand"], pointer(path, "operand"))
+            expression(value["operand"], pointer(path, "operand"), parameters)
             return
         if isinstance(op, str) and op in BINARY and value.keys() == {"operator", "left", "right"}:
             for field in ("left", "right"):
-                expression(value[field], pointer(path, field))
+                expression(value[field], pointer(path, field), parameters)
             return
-    invalid(path, "Expected a scalar, variable reference, or supported operator expression")
+    invalid(path, "Expected a scalar, variable or parameter reference, or supported operator expression")
 
 
 def evaluate(value, variables, path):
@@ -201,11 +208,11 @@ def robot_fields(program, path):
         yield from robot_steps(task.get("steps"), pointer(task_path, "steps"))
 
 
-def validate_robot(program, motor_ids, *, path="", template=False):
+def validate_robot(program, motor_ids, *, path="", template=False, parameters=frozenset()):
     for step, key, field_path in robot_fields(program, path):
         value = step.get(key)
         if template and isinstance(value, dict):
-            expression(value, field_path)
+            expression(value, field_path, parameters)
         else:
             robot_parameter(value, key, field_path, motor_ids, code="INVALID_PROGRAM")
 
@@ -224,18 +231,91 @@ def resolve_robot(template, variables, path, motor_ids):
     return program
 
 
-def validate_hub(program, motor_ids):
+def named_entries(entries, path):
+    ids, names = set(), set()
+    for entry, entry_path in array_at(entries, path):
+        object_at(entry, entry_path)
+        for field, seen in (("id", ids), ("name", names)):
+            value = entry.get(field)
+            if not identifier(value) or value in seen:
+                invalid(pointer(entry_path, field), f"Expected a unique, non-blank {field}")
+            seen.add(value)
+        yield entry, entry_path
+
+
+def validate_call_graph(calls_by_function, max_call_depth):
+    try:
+        order = tuple(TopologicalSorter(calls_by_function).static_order())
+    except CycleError as exc:
+        cycle = exc.args[1]
+        # The sorter follows dependencies in reverse when reporting cycles.
+        chain = cycle[::-1]
+        invalid(calls_by_function[chain[0]][chain[1]],
+                f"Recursive function call: {' -> '.join(map(repr, chain))}")
+
+    depths = {}
+    for function_id in order:
+        depth = 1
+        for target, path in calls_by_function[function_id].items():
+            depth = max(depth, 1 + depths[target])
+            if depth > max_call_depth:
+                invalid(path, f"Maximum function call depth is {max_call_depth}")
+        depths[function_id] = depth
+
+
+def validate_hub(program, motor_ids, *, max_call_depth=MAX_CALL_DEPTH):
+    if type(max_call_depth) is not int or max_call_depth < 1:
+        raise ValueError("Maximum function call depth must be a positive integer")
     check_depth(program)
     program_header(program, "", "shiny-robotics-hub")
-    validate_hub_steps(program.get("steps"), "/steps", motor_ids)
+    definitions = list(named_entries(program.get("functions", []), "/functions"))
+    signatures = {
+        function["id"]: frozenset(
+            parameter["id"] for parameter, _ in named_entries(
+                function.get("parameters"), f"{path}/parameters",
+            )
+        )
+        for function, path in definitions
+    }
+
+    validate_hub_steps(program.get("steps"), "/steps", motor_ids, signatures, frozenset(), {})
+    calls_by_function = {}
+    for function, path in definitions:
+        function_id = function["id"]
+        calls_by_function[function_id] = {}
+        validate_hub_steps(function.get("body"), f"{path}/body", motor_ids, signatures,
+                           signatures[function_id], calls_by_function[function_id])
+    validate_call_graph(calls_by_function, max_call_depth)
 
 
-def validate_hub_steps(steps, path, motor_ids):
+def validate_call(step, path, signatures, parameters, calls):
+    target = step.get("function_id")
+    if not identifier(target) or target not in signatures:
+        invalid(f"{path}/function_id", f"Unknown function {target!r}")
+    arguments = step.get("arguments")
+    arguments_path = f"{path}/arguments"
+    object_at(arguments, arguments_path)
+    for parameter, value in arguments.items():
+        argument_path = pointer(arguments_path, parameter)
+        if parameter not in signatures[target]:
+            invalid(argument_path, f"Unknown parameter {parameter!r}")
+        expression(value, argument_path, parameters)
+    missing = signatures[target] - arguments.keys()
+    if missing:
+        parameter = min(missing)
+        invalid(pointer(arguments_path, parameter), f"Missing argument for parameter {parameter!r}")
+    calls.setdefault(target, f"{path}/function_id")
+
+
+def validate_hub_steps(steps, path, motor_ids, signatures, parameters, calls):
     for step, step_path in array_at(steps, path):
         object_at(step, step_path)
         op = step.get("op")
-        if op == "execute_on_robot":
-            validate_robot(step.get("program"), motor_ids, path=f"{step_path}/program", template=True)
+        if op == "call":
+            validate_call(step, step_path, signatures, parameters, calls)
+        elif op == "execute_on_robot":
+            validate_robot(step.get("program"), motor_ids, path=f"{step_path}/program",
+                           template=True, parameters=parameters)
             outputs = step.get("outputs", {})
             object_at(outputs, f"{step_path}/outputs")
             names = set()
@@ -246,20 +326,23 @@ def validate_hub_steps(steps, path, motor_ids):
         elif op == "set_variable":
             if not variable_name(step.get("name")):
                 invalid(f"{step_path}/name", "Expected a variable name")
-            expression(step.get("value"), f"{step_path}/value")
+            expression(step.get("value"), f"{step_path}/value", parameters)
         elif op in ("wait", "repeat", "if", "while"):
             field = {"wait": "duration_ms", "repeat": "count", "if": "condition", "while": "condition"}[op]
             value, field_path = step.get(field), pointer(step_path, field)
-            expression(value, field_path)
+            expression(value, field_path, parameters)
             if not isinstance(value, dict):
                 if op in ("wait", "repeat"):
                     nonnegative_integer(value, field_path, code="INVALID_PROGRAM")
                 else:
                     boolean(value, field_path, code="INVALID_PROGRAM")
             if op in ("repeat", "while"):
-                validate_hub_steps(step.get("steps"), f"{step_path}/steps", motor_ids)
+                validate_hub_steps(step.get("steps"), f"{step_path}/steps", motor_ids,
+                                   signatures, parameters, calls)
             elif op == "if":
-                validate_hub_steps(step.get("then"), f"{step_path}/then", motor_ids)
-                validate_hub_steps(step.get("else", []), f"{step_path}/else", motor_ids)
+                validate_hub_steps(step.get("then"), f"{step_path}/then", motor_ids,
+                                   signatures, parameters, calls)
+                validate_hub_steps(step.get("else", []), f"{step_path}/else", motor_ids,
+                                   signatures, parameters, calls)
         else:
             invalid(f"{step_path}/op", "Unsupported hub operation")

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from .app import create_app
 from .pico import SimulatedPico, decode_line, encode_line
+from .programs import ProgramError, validate_hub
 from .service import RunService
 
 
@@ -21,12 +22,128 @@ def container(*steps):
         "op": "execute_on_robot",
         "program": {
             "format": "shiny-robotics", "version": 1, "program_id": "robot-test",
-            "tasks": [{"id": "main", "steps": steps}],
+            "tasks": [{"id": "main", "steps": list(steps)}],
         },
     }
 
 
+def function(function_id, *body, parameters=()):
+    return {
+        "id": function_id, "name": function_id, "body": list(body),
+        "parameters": [{"id": name, "name": name} for name in parameters],
+    }
+
+
+def call(function_id, **arguments):
+    return {"op": "call", "function_id": function_id, "arguments": arguments}
+
+
+class FunctionValidationTests(unittest.TestCase):
+    def assert_invalid(self, program, path, message, **options):
+        with self.assertRaises(ProgramError) as error:
+            validate_hub(program, {0, 1}, **options)
+        self.assertEqual(error.exception.detail["code"], "INVALID_PROGRAM")
+        self.assertEqual(error.exception.detail["step_path"], path)
+        self.assertIn(message, str(error.exception))
+
+    def test_forward_calls_and_parameter_scope_in_robot_templates(self):
+        robot = container({
+            "op": "parallel", "branches": [
+                {"steps": [{"op": "motor.set_speed", "motor": 0, "speed": {"parameter": "speed"}}]},
+                {"steps": [{"op": "wait", "duration_ms": 10}]},
+            ],
+        })
+        validate_hub({
+            **hub_program(), "steps": [call("first", speed={"var": "speed"}), call("first", speed=25)],
+            "functions": [
+                function("first", call("second", speed={"operator": "add",
+                                                       "left": {"parameter": "speed"}, "right": 1}),
+                         parameters=("speed",)),
+                function("second", robot, parameters=("speed",)),
+            ],
+        }, {0, 1})
+
+    def test_rejects_bad_declarations_even_when_unused(self):
+        cases = [
+            (None, "/functions", "array"),
+            ([function("a"), function("a")], "/functions/1/id", "unique"),
+            ([function("a"), {**function("b"), "name": "a"}], "/functions/1/name", "unique"),
+            ([function(" ")], "/functions/0/id", "non-blank"),
+            ([function("a", parameters=("p", "p"))], "/functions/0/parameters/1/id", "unique"),
+            ([{**function("a"), "parameters": [{"id": "p", "name": ""}]}],
+             "/functions/0/parameters/0/name", "non-blank"),
+            ([{**function("a"), "parameters": [{"id": "p", "name": "P"}, {"id": "q", "name": "P"}]}],
+             "/functions/0/parameters/1/name", "unique"),
+            ([function("a", {"op": "unknown"})], "/functions/0/body/0/op", "Unsupported"),
+            ([function("a", {"op": "set_variable", "name": {"parameter": "p"}, "value": 1},
+                       parameters=("p",))], "/functions/0/body/0/name", "variable name"),
+        ]
+        for definitions, path, message in cases:
+            with self.subTest(path=path, message=message):
+                self.assert_invalid({**hub_program(), "steps": [], "functions": definitions}, path, message)
+
+    def test_rejects_bad_calls_in_unselected_branch(self):
+        for invocation, field, message in [
+            (call("missing"), "function_id", "Unknown function"),
+            (call("f"), "arguments/p", "Missing argument"),
+            (call("f", p=1, **{"~/": 2}), "arguments/~0~1", "Unknown parameter"),
+            (call("f", p=[]), "arguments/p", "Expected a scalar"),
+            (call("f", p={"parameter": "p"}), "arguments/p/parameter", "current function"),
+            ({"op": "call", "function_id": "f"}, "arguments", "object"),
+        ]:
+            branch = {"op": "if", "condition": False, "then": [invocation]}
+            with self.subTest(invocation=invocation):
+                self.assert_invalid({
+                    **hub_program(), "steps": [branch],
+                    "functions": [function("f", parameters=("p",))],
+                }, f"/steps/0/then/0/{field}", message)
+
+    def test_rejects_calls_in_robot_programs_and_references_to_another_frame(self):
+        robot = container(call("f"))
+        self.assert_invalid({
+            **hub_program(), "steps": [], "functions": [function("f", robot)],
+        }, "/functions/0/body/0/program/tasks/0/steps/0/op", "Unsupported robot operation")
+        self.assert_invalid({
+            **hub_program(), "steps": [],
+            "functions": [
+                function("a", call("b"), parameters=("p",)),
+                function("b", {"op": "wait", "duration_ms": {"parameter": "p"}}),
+            ],
+        }, "/functions/1/body/0/duration_ms/parameter", "current function")
+
+    def test_recursion_and_depth_include_unused_functions(self):
+        program = {**hub_program(), "steps": [], "functions": [function("a", call("a"))]}
+        self.assert_invalid(program, "/functions/0/body/0/function_id", "Recursive function call")
+        program["functions"] = [
+            function("a", {"op": "repeat", "count": 0, "steps": [call("b")]}),
+            function("b", call("c")),
+            function("c", call("a")),
+        ]
+        with self.assertRaisesRegex(ProgramError, "Recursive function call"):
+            validate_hub(program, {0})
+        program["functions"][-1] = function("c")
+        validate_hub(program, {0}, max_call_depth=3)
+        self.assert_invalid(program, "/functions/0/body/0/steps/0/function_id",
+                            "Maximum function call depth is 2", max_call_depth=2)
+        program["functions"] = [function(str(i), call(str(i + 1))) for i in range(32)]
+        program["functions"].append(function("32"))
+        self.assert_invalid(program, "/functions/0/body/0/function_id", "Maximum function call depth is 32")
+
+
 class RunTests(unittest.TestCase):
+    def test_function_validation_precedes_run_creation(self):
+        client = self.client()
+        program = hub_program(container(), call("f"))
+        program["functions"] = [function("f", parameters=("p",))]
+        response = client.post("/api/runs", json=program)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["step_path"], "/steps/1/arguments/p")
+        program["steps"] = [container(), call("f", p=1)]
+        response = client.post("/api/runs", json=program)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["step_path"], "/functions")
+        self.assertIsNone(client.get("/api/runs/current").json()["run"])
+
     def test_run_owns_program_snapshot(self):
         service = RunService(SimulatedPico())
         program = {**hub_program(), "steps": [{"op": "wait", "duration_ms": 10}]}

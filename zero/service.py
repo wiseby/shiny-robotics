@@ -226,6 +226,8 @@ class RunService:
     def submit(self, program):
         program = deepcopy(program)
         validate_hub(program, self.motor_ids)
+        if program.get("functions"):
+            raise ProgramError("INVALID_PROGRAM", "Function execution is not available yet", "/functions")
         with self.condition:
             if self.closing or self.execution_state in ACTIVE_EXECUTION_STATES:
                 raise ProgramError("RUN_ACTIVE", "The interpreter is already occupied")

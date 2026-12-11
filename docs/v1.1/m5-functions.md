@@ -19,7 +19,7 @@ scopes. Argument objects bind by ID. Expressions are evaluated in declaration
 order before entering the callee. Robot template expressions resolve on the
 Hub before upload to the Pico.
 
-M5.1 publishes the format. Hub validation is the next task.
+M5.1 publishes the format. M5.2 adds Hub validation for that contract.
 
 ## Acceptance checks
 
@@ -30,10 +30,20 @@ M5.1 publishes the format. Hub validation is the next task.
 | Review invalid variants | The contract identifies missing and unknown arguments, a deleted definition, an out-of-scope reference, recursion, and a call in a robot step array. |
 | Review runtime boundaries | The contract defines static and runtime depth limits, frame scope, cancellation and robot template resolution. |
 
+## M5.2 — Function validation
+
+The Hub validates every definition and nested step before creating a run.
+Validation errors use the existing `INVALID_PROGRAM` code and point to the
+relevant field with a JSON Pointer. The call graph includes unused functions.
+The validator detects cycles and checks the longest call chain against the
+configured limit, which defaults to 32. The submission path reports validation
+errors for malformed function programs and rejects execution of valid function
+programs until M5.3 supplies the interpreter.
+
 ## Progress checklist
 
 - [x] **M5.1 Canonical program format** Document definitions, calls, parameter references and compatibility.
-- [ ] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
+- [x] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
 - [ ] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
 - [ ] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
 - [ ] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
