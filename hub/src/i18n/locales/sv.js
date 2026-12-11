@@ -27,6 +27,8 @@ export default {
     restoreFailed: "Det gick inte att byta språk eller återställa arbetsytan. Ladda om sidan för att öppna den senast sparade arbetsytan.",
   },
   execution: {
+    zeroDevice: "Raspberry Pi Zero",
+    picoDevice: "Raspberry Pi Pico",
     elapsed: "Förfluten tid",
     reset: "Återställ",
     estop: "Nödstopp",

@@ -27,6 +27,8 @@ export default {
     restoreFailed: "The language could not be changed and the workspace could not be restored. Reload to open your last saved workspace.",
   },
   execution: {
+    zeroDevice: "Raspberry Pi Zero",
+    picoDevice: "Raspberry Pi Pico",
     elapsed: "Elapsed time",
     reset: "Reset",
     estop: "Emergency stop",

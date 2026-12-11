@@ -48,6 +48,44 @@ test('focus mode restores a saved custom layout without changing preferences', (
   assert.deepEqual(loadWorkspacePreferences(), preferences);
 });
 
+test('execution cards group Zero controls and Pico status with the emergency stop in the header', (t) => {
+  const get = openWorkspace(t);
+  const zero = get('zero-heading').closest('section');
+  const pico = get('pico-heading').closest('section');
+  for (const id of ['zero-connection', 'run-state', 'run-elapsed', 'run-program', 'stop-program', 'reset-execution']) {
+    assert.ok(zero.contains(get(id)), id);
+  }
+  for (const id of ['pico-link', 'robot-execution', 'safety-latch']) {
+    assert.ok(pico.contains(get(id)), id);
+  }
+  assert.ok(get('emergency-stop').closest('header'));
+});
+
+test('header menus dismiss on outside interaction and stay open for their controls', (t) => {
+  const get = openWorkspace(t);
+  setupWorkspacePanels({}, () => {});
+  const view = get('view-menu');
+  const settings = get('language').closest('details');
+  view.querySelector('summary').click();
+  get('workspace-preset').click();
+  assert.equal(view.open, true);
+
+  settings.querySelector('summary').click();
+  assert.equal(view.open, false);
+  assert.equal(settings.open, true);
+  get('language').click();
+  assert.equal(settings.open, true);
+
+  const workspace = get('blocklyDiv');
+  workspace.addEventListener('pointerdown', (event) => event.stopPropagation());
+  workspace.dispatchEvent(new window.Event('pointerdown', {bubbles: true}));
+  assert.equal(settings.open, false);
+
+  view.querySelector('summary').click();
+  workspace.click();
+  assert.equal(view.open, false);
+});
+
 const diagnostic = (seq, code, severity = 'info', context = {}) => ({
   seq, code, severity, timestamp: '2026-12-09T08:00:00Z', ...context,
 });

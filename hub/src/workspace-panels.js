@@ -9,6 +9,7 @@ export function setupWorkspacePanels(preferences, savePreferences) {
   const preset = document.getElementById('workspace-preset');
   const focusButton = document.getElementById('focus-mode');
   const viewMenu = document.getElementById('view-menu');
+  const headerMenus = document.querySelectorAll('header details.view-menu');
   const viewFocusButton = document.getElementById('view-focus-mode');
   const sidebar = document.querySelector('.workspace-sidebar');
   const panels = Array.from(controls.querySelectorAll('input'), (checkbox) => ({
@@ -17,6 +18,16 @@ export function setupWorkspacePanels(preferences, savePreferences) {
   }));
   const sidebarPanels = panels.filter(({panel}) => sidebar.contains(panel));
   let focused = false;
+
+  function dismissOutsideMenus(event) {
+    for (const menu of headerMenus) {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    }
+  }
+
+  // Blockly can stop pointer events before they reach the document's bubble phase.
+  document.addEventListener('pointerdown', dismissOutsideMenus, {capture: true});
+  document.addEventListener('click', dismissOutsideMenus, {capture: true});
 
   function updateVisibility() {
     for (const {checkbox, panel} of panels) {
