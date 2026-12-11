@@ -60,12 +60,36 @@ calls, global assignments, resolved parallel robot payloads, configured
 depth enforcement and Stop during a nested function. Blockly and dedicated
 function diagnostics are tracked in later M5 tasks.
 
+## M5.4 — Blockly integration
+
+The Functions category offers a root definition block and generates call and
+parameter blocks for definitions in the workspace. A definition's mutator
+lets users add, rename, reorder and remove parameters. Hub statements connect
+inside function bodies, and parameter blocks work in Hub expressions and
+supported robot template inputs. Call statements connect only to Hub stacks.
+
+The installed Blockly package's legacy procedure blocks resolve calls by
+name and model parameters as Blockly variables. Custom blocks use Blockly's
+mutator, connection and serialization APIs to support stable IDs and
+read-only, function-scoped parameter references. Renaming or reordering
+preserves connected arguments. Deleting a definition keeps its calls and
+their arguments so Undo restores their links. Removing a parameter leaves
+its connected argument loose and flags references that still use it.
+Duplicating a definition gives the copy and its parameters new IDs and
+remaps its local references. Give the copy a unique name before running.
+
+The generator keeps definitions separate from the main sequence and rejects
+unknown calls, missing arguments, duplicate names, recursive calls and
+out-of-scope parameter references before enabling Run. Blockly tests cover
+generation, editing and Undo, including the rendered mutator and flyout.
+M5.5 covers the full workspace persistence and language-switching checks.
+
 ## Progress checklist
 
 - [x] **M5.1 Canonical program format** Document definitions, calls, parameter references and compatibility.
 - [x] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
 - [x] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
-- [ ] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
+- [x] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
 - [ ] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
 - [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.
 - [ ] **M5.7 Integration and release acceptance** Run end-to-end checks.

@@ -1,6 +1,7 @@
 import {t} from '../i18n/index.js';
 import {robotProgram} from './program-json.js';
 import {validateProgram} from '../validation/program.js';
+import {argumentInput, callType, definitionType, parameterType} from '../blocks/functions.js';
 
 function* chain(firstBlock) {
   for (let block = firstBlock; block; block = block.getNextBlock()) yield block;
@@ -9,21 +10,55 @@ function* chain(firstBlock) {
 export function workspaceToHubProgram(workspace, programId) {
   if (!programId.trim()) throw new Error(t('validation.programId'));
   if (workspace.getAllBlocks(false).length > 1000) throw new Error(t('validation.blockLimit'));
-  const roots = workspace.getTopBlocks(false);
+  const top = workspace.getTopBlocks(false);
+  const roots = top.filter((block) => block.type !== definitionType);
+  const definitions = top.filter((block) => block.type === definitionType);
   if (roots.length > 1 || (roots.length === 1 && !roots[0].type.startsWith('hub_'))) {
     throw new Error(t('validation.root'));
   }
 
+  const functions = new Map();
+  const names = new Set();
+  for (const definition of definitions) {
+    const name = definition.getFieldValue('NAME');
+    if (!name.trim()) throw new Error(t('validation.functionName'));
+    if (names.has(name)) throw new Error(t('validation.duplicateFunction', {name}));
+    names.add(name);
+    const parameterNames = new Set();
+    for (const parameter of definition.parameters) {
+      if (!parameter.name.trim() || parameterNames.has(parameter.name)) {
+        throw new Error(t('validation.parameterName', {name}));
+      }
+      parameterNames.add(parameter.name);
+    }
+    functions.set(definition.id, {id: definition.id, name, parameters: definition.parameters, body: []});
+  }
+
+  const dependencies = new Map();
   let containerCount = 0;
-  function steps(firstBlock, depth) {
+  function steps(firstBlock, depth, scope) {
     checkDepth(depth);
     return Array.from(chain(firstBlock), (block) => {
-      const read = (input, expected) => readValue(block, input, expected, depth + 1);
-      const body = (input) => steps(block.getInputTargetBlock(input), depth + 1);
+      const read = (input, expected) => readValue(block, input, expected, depth + 1, scope);
+      const body = (input) => steps(block.getInputTargetBlock(input), depth + 1, scope);
       switch (block.type) {
+        case callType: {
+          const target = functions.get(block.signature.functionId);
+          if (!target) throw new Error(t('validation.unknownFunction'));
+          if (scope) dependencies.get(scope.id).add(target.id);
+          const argumentsById = Object.fromEntries(target.parameters.map(({id, name}) => {
+            const input = argumentInput(id);
+            if (!block.getInputTargetBlock(input)) {
+              throw new Error(t('validation.missingArgument', {name, functionName: target.name}));
+            }
+            return [id, read(input)];
+          }));
+          return {op: 'call', function_id: target.id, arguments: argumentsById};
+        }
         case 'hub_robot': {
           const tasks = [...chain(block.getInputTargetBlock('TASKS'))];
-          const program = robotProgram(tasks, `${programId}-robot-${++containerCount}`, readValue);
+          const program = robotProgram(tasks, `${programId}-robot-${++containerCount}`,
+            (owner, input, expected) => readValue(owner, input, expected, depth + 1, scope));
           const {errors} = validateProgram(program, {template: true});
           if (errors.length) {
             throw new Error(t('validation.container', {index: containerCount, message: errors[0].message}));
@@ -46,7 +81,29 @@ export function workspaceToHubProgram(workspace, programId) {
     });
   }
 
-  return {format: 'shiny-robotics-hub', version: 1, program_id: programId, steps: steps(roots[0], 0)};
+  const program = {format: 'shiny-robotics-hub', version: 1, program_id: programId, steps: steps(roots[0], 0)};
+  for (const definition of definitions) {
+    const scope = functions.get(definition.id);
+    dependencies.set(scope.id, new Set());
+    scope.body = steps(definition.getInputTargetBlock('BODY'), 0, scope);
+  }
+  checkCallCycles(functions, dependencies);
+  if (functions.size) program.functions = [...functions.values()];
+  return program;
+}
+
+function checkCallCycles(functions, dependencies) {
+  const active = new Set();
+  const visited = new Set();
+  function visit(id) {
+    if (active.has(id)) throw new Error(t('validation.recursiveFunction', {name: functions.get(id).name}));
+    if (visited.has(id)) return;
+    active.add(id);
+    for (const target of dependencies.get(id)) visit(target);
+    active.delete(id);
+    visited.add(id);
+  }
+  for (const id of functions.keys()) visit(id);
 }
 
 function checkDepth(depth) {
@@ -61,11 +118,11 @@ function variableName(block) {
   return name;
 }
 
-function readValue(block, input, expected, depth = 0) {
+function readValue(block, input, expected, depth, scope) {
   checkDepth(depth);
   const target = block.getInputTargetBlock(input);
   if (!target) throw new Error(t('validation.missingInput', {input: t(`inputs.${input.toLowerCase()}`)}));
-  const result = expression(target, depth);
+  const result = expression(target, depth, scope);
   if (typeof result === 'object' || expected === undefined) return result;
   if (expected === 'boolean') {
     if (typeof result !== 'boolean') throw new Error(t('validation.boolean'));
@@ -77,9 +134,16 @@ function readValue(block, input, expected, depth = 0) {
   return result;
 }
 
-function expression(block, depth) {
-  const read = (input) => readValue(block, input, undefined, depth + 1);
+function expression(block, depth, scope) {
+  const read = (input) => readValue(block, input, undefined, depth + 1, scope);
   switch (block.type) {
+    case parameterType: {
+      const {functionId, parameterId} = block.reference;
+      if (!scope || scope.id !== functionId || !scope.parameters.some(({id}) => id === parameterId)) {
+        throw new Error(t('validation.parameterScope'));
+      }
+      return {parameter: parameterId};
+    }
     case 'hub_number': {
       const number = block.getFieldValue('VALUE');
       if (!Number.isFinite(number)) throw new Error(t('validation.finite'));

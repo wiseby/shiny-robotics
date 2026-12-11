@@ -1,7 +1,10 @@
+import {functionCategory} from './blocks/functions.js';
+
 export const toolbox = {
   kind: 'categoryToolbox',
   contents: [
     ['%{BKY_SHINY_TOOLBOX_HUB}', 195, ['hub_robot', 'hub_wait', 'hub_assign', 'hub_if', 'hub_repeat', 'hub_while']],
+    ['%{BKY_SHINY_TOOLBOX_FUNCTIONS}', 265, functionCategory],
     ['%{BKY_SHINY_TOOLBOX_VALUES}', 25, [
       'hub_number', 'hub_boolean', 'hub_text', 'hub_variable',
       'hub_arithmetic', 'hub_compare', 'hub_logic', 'hub_not',
@@ -21,6 +24,8 @@ export const toolbox = {
     kind: 'category',
     name,
     colour,
-    contents: types.map((type) => ({kind: 'block', type})),
+    ...(Array.isArray(types)
+      ? {contents: types.map((type) => ({kind: 'block', type}))}
+      : {custom: types}),
   })),
 };
