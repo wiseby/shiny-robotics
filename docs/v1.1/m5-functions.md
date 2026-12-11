@@ -1,0 +1,41 @@
+# v1.1 M5 — Functions
+
+The [approved design](https://chatgpt.com/c/6b191647-2790-83eb-8a87-f141fad8f1ef)
+adds reusable Hub procedures with required inputs. Function calls share the
+run's global variables and have their own read-only parameter bindings.
+Calls are synchronous. Nested calls are supported up to the configured depth
+limit of 32 by default, and validation rejects recursion.
+
+## M5.1 — Canonical program format
+
+The [Hub Program JSON contract](../hub-program-format-v1.md#functions)
+defines optional `functions`, the `call` operation, and the `parameter`
+expression. The format version stays at 1. Existing programs retain their
+behavior, while documents using functions require an M5-capable Hub.
+
+Function and parameter identifiers are independent of their display names.
+Names and IDs use exact, case-sensitive equality within their documented
+scopes. Argument objects bind by ID. Expressions are evaluated in declaration
+order before entering the callee. Robot template expressions resolve on the
+Hub before upload to the Pico.
+
+M5.1 publishes the format. Hub validation is the next task.
+
+## Acceptance checks
+
+| Check | Expected result |
+| --- | --- |
+| Read the original format example | A document without `functions` uses the existing version and operations. |
+| Read the function example | Required inputs bind by ID and the two calls update the global total to 5. |
+| Review invalid variants | The contract identifies missing and unknown arguments, a deleted definition, an out-of-scope reference, recursion, and a call in a robot step array. |
+| Review runtime boundaries | The contract defines static and runtime depth limits, frame scope, cancellation and robot template resolution. |
+
+## Progress checklist
+
+- [x] **M5.1 Canonical program format** Document definitions, calls, parameter references and compatibility.
+- [ ] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
+- [ ] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
+- [ ] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
+- [ ] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
+- [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.
+- [ ] **M5.7 Integration and release acceptance** Run end-to-end checks.
