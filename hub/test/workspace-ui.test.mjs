@@ -4,7 +4,9 @@ import test from 'node:test';
 import {foldedRanges, unfoldEffect} from '@codemirror/language';
 import {EditorView} from '@codemirror/view';
 import {JSDOM} from 'jsdom';
+import {setupExecutionPanel} from '../src/execution-panel.js';
 import {setupGeneratedProgram} from '../src/generated-program.js';
+import {setLanguage, translatePage} from '../src/i18n/index.js';
 import {setupMessagesPanel} from '../src/messages-panel.js';
 import {setupWorkspacePanels} from '../src/workspace-panels.js';
 import {loadWorkspacePreferences, saveWorkspacePreferences} from '../src/workspace-preferences.js';
@@ -16,6 +18,7 @@ function openWorkspace(t) {
   const globals = {window, document: window.document, MutationObserver: window.MutationObserver};
   const previous = Object.fromEntries(Object.keys(globals).map(key => [key, globalThis[key]]));
   Object.assign(globalThis, globals);
+  t.mock.getter(globalThis, 'navigator', () => window.navigator);
   t.after(() => {
     window.close();
     Object.assign(globalThis, previous);
@@ -45,18 +48,208 @@ test('focus mode restores a saved custom layout without changing preferences', (
   assert.deepEqual(loadWorkspacePreferences(), preferences);
 });
 
-test('clearing messages does not replay events on the next poll', (t) => {
+const diagnostic = (seq, code, severity = 'info', context = {}) => ({
+  seq, code, severity, timestamp: '2026-12-09T08:00:00Z', ...context,
+});
+const feed = (hub_instance_id, ...events) => ({hub_instance_id, events});
+
+test('message terminal retains its cursor after Clear and reconciles gaps and restarts', (t) => {
   const get = openWorkspace(t);
   const {update} = setupMessagesPanel();
-  const accepted = {seq: 1, kind: 'accepted', message: 'Program accepted', timestamp: '2026-12-09T08:00:00Z'};
-  update({run_id: 'first', events: [accepted]});
-  assert.equal(get('run-events').querySelector('time').dateTime, accepted.timestamp);
+  const list = get('run-events');
+  const codes = () => Array.from(list.children, row => row.querySelector('span + span').textContent);
+  const accepted = diagnostic(1, 'accepted', 'info', {run_id: 'first'});
+  update(feed('hub-1', accepted));
+  assert.equal(list.querySelector('time').dateTime, accepted.timestamp);
   get('clear-messages').click();
-  update({run_id: 'first', events: [accepted, {seq: 2, kind: 'failed', message: 'Run failed'}]});
-  assert.equal(get('run-events').children.length, 1);
-  assert.equal(get('run-events').firstElementChild.dataset.level, 'error');
-  update({run_id: 'second', events: [accepted]});
-  assert.equal(get('run-events').children.length, 2);
+  update(feed('hub-1', accepted));
+  assert.equal(list.children.length, 0);
+  assert.equal(get('clear-messages').disabled, true);
+
+  const failure = diagnostic(3, 'failed', 'error', {run_id: 'first', error_code: 'MISSING_RESULT'});
+  const nextRun = diagnostic(4, 'accepted', 'info', {run_id: 'second'});
+  update(feed('hub-1', failure, nextRun));
+  update(feed('hub-1', failure, nextRun));
+  assert.deepEqual(codes(), ['Some earlier events are no longer available.', 'Run failed', 'Program accepted']);
+  update(feed('hub-2', diagnostic(1, 'pico_connected')));
+  update(feed('hub-2', diagnostic(1, 'pico_connected')));
+  assert.deepEqual(codes().slice(-2), ['Hub restarted. Earlier events may be unavailable.', 'Pico connection verified']);
+});
+
+test('message terminal filters localized rows, preserves details and follows visible arrivals', (t) => {
+  const get = openWorkspace(t);
+  const {update, connection} = setupMessagesPanel();
+  const list = get('run-events');
+  const filter = get('message-filter');
+  const visible = () => Array.from(list.children).filter(row => !row.hidden);
+  let scrollTop = 0;
+  let scrollWrites = 0;
+  Object.defineProperties(list, {
+    clientHeight: {value: 20},
+    scrollHeight: {get: () => visible().length * 20},
+    scrollTop: {
+      get: () => scrollTop,
+      set: value => { scrollWrites += 1; scrollTop = Math.max(0, Math.min(value, list.scrollHeight - 20)); },
+    },
+  });
+  const accepted = diagnostic(1, 'accepted');
+  const lost = diagnostic(2, 'pico_unreachable', 'warning');
+  const failed = diagnostic(3, 'failed', 'error', {
+    run_id: 'run', error_code: 'ROBOT_RUNTIME_ERROR', step_path: '/steps/0',
+    robot_step_path: '/tasks/0', message: '<example fault>',
+  });
+  update(feed('hub', accepted, lost, failed));
+  assert.equal(list.scrollTop, 40);
+  list.scrollTop = 0;
+  update(feed('hub', diagnostic(4, 'running')));
+  assert.equal(list.scrollTop, 0);
+  filter.value = 'warning';
+  filter.dispatchEvent(new window.Event('change'));
+  assert.equal(visible().length, 1);
+  const writes = scrollWrites;
+  update(feed('hub', diagnostic(5, 'completed')));
+  assert.equal(scrollWrites, writes);
+  connection(true);
+  connection(false);
+  connection(false);
+  connection(true);
+  assert.equal(visible().length, 2);
+  assert.equal(list.scrollTop, 20);
+  assert.deepEqual(Array.from(list.querySelectorAll('li')).slice(-2).map(row => row.dataset.level), ['warning', 'info']);
+
+  filter.value = 'error';
+  filter.dispatchEvent(new window.Event('change'));
+  setLanguage('sv');
+  t.after(() => setLanguage('en'));
+  translatePage();
+  const [fault] = visible();
+  assert.match(fault.textContent, /Fel.*Körningen misslyckades.*ROBOT_RUNTIME_ERROR.*\/steps\/0.*\/tasks\/0/);
+  assert.match(fault.querySelector('pre').textContent, /<example fault>/);
+  assert.equal(fault.querySelector('pre').children.length, 0);
+  assert.equal(fault.querySelector('summary').textContent, 'Detaljer');
+});
+
+test('message terminal bounds its history independently of the feed cursor', (t) => {
+  const get = openWorkspace(t);
+  const {update} = setupMessagesPanel();
+  const list = get('run-events');
+  for (let seq = 1; seq <= 1001; seq += 100) {
+    const length = Math.min(100, 1002 - seq);
+    update(feed('hub', ...Array.from({length}, (_, index) => diagnostic(seq + index, 'running'))));
+  }
+  assert.equal(list.childElementCount, 1000);
+  assert.match(list.firstElementChild.querySelector('pre').textContent, /"seq": 2,/);
+  update(feed('hub', diagnostic(1001, 'running')));
+  assert.equal(list.childElementCount, 1000);
+});
+
+const idleStatus = {
+  execution_state: 'IDLE', pico_link: 'ok', robot_connected: true,
+  safety_latch: null, control_pending: false, control_error: null, run: null,
+};
+const replyWithStatus = snapshot => ({ok: true, json: async () => snapshot});
+const flushRequests = () => new Promise(resolve => setImmediate(resolve));
+
+test('execution panel distinguishes live status, retained status and verified recovery', async (t) => {
+  const get = openWorkspace(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const run = {
+    run_id: 'current', program_id: 'program', elapsed_ms: 5050, events: [],
+    robot_execution: {execution_id: 7, state: 'running'},
+  };
+  let fetchStatus = () => replyWithStatus({...idleStatus, execution_state: 'RUNNING', run});
+  t.mock.method(globalThis, 'fetch', async () => fetchStatus());
+  const {setProgram} = setupExecutionPanel(setupMessagesPanel(), () => {});
+  const text = id => get(id).textContent;
+  assert.equal(text('run-elapsed'), 'Unknown');
+  await flushRequests();
+  assert.equal(text('zero-connection'), 'Connected');
+  assert.equal(text('pico-link'), 'Connected');
+  assert.equal(text('run-state'), 'Running');
+  assert.equal(text('robot-execution'), '7 · Running');
+  assert.equal(text('run-elapsed'), '00:05');
+  assert.equal(text('safety-latch'), 'Clear');
+  assert.equal(get('stop-program').disabled, false);
+
+  let replyToOldPoll;
+  fetchStatus = () => new Promise(resolve => { replyToOldPoll = resolve; });
+  t.mock.timers.tick(1000);
+  window.dispatchEvent(new window.Event('offline'));
+  window.dispatchEvent(new window.Event('online'));
+  replyToOldPoll(replyWithStatus(idleStatus));
+  await flushRequests();
+  assert.equal(text('zero-connection'), 'Disconnected');
+  assert.equal(text('pico-link'), 'Unknown');
+  assert.equal(text('run-freshness'), 'Showing last known run details');
+  assert.equal(text('run-elapsed'), '00:05');
+  assert.equal(text('robot-execution'), '7 · Running');
+  assert.equal(get('stop-program').disabled, true);
+
+  const fault = {
+    ...idleStatus, execution_state: 'FAULT', pico_link: 'unreachable', robot_connected: false,
+    safety_latch: 'COMM_TIMEOUT', control_error: {code: 'COMM_TIMEOUT', message: 'Watchdog timed out'},
+    run: {...run, error: {code: 'COMM_TIMEOUT', message: 'Watchdog timed out'}},
+    diagnostics: feed('hub', diagnostic(1, 'failed', 'error', {error_code: 'COMM_TIMEOUT'})),
+  };
+  fetchStatus = () => replyWithStatus(fault);
+  t.mock.timers.tick(0);
+  await flushRequests();
+  assert.equal(text('zero-connection'), 'Connected');
+  assert.equal(text('pico-link'), 'Unreachable');
+  assert.equal(text('run-freshness'), '');
+  assert.equal(text('robot-execution'), '7 · Unknown');
+  assert.equal(text('safety-latch'), 'Communication timeout (last known)');
+  assert.match(text('run-failure'), /Latest error.*watchdog timed out/);
+  assert.equal(get('run-events').querySelectorAll('[data-level="error"]').length, 1);
+  assert.equal(get('reset-execution').disabled, true);
+
+  fetchStatus = () => replyWithStatus({...fault, pico_link: 'ok', robot_connected: true});
+  t.mock.timers.tick(1000);
+  await flushRequests();
+  assert.equal(text('pico-link'), 'Connected');
+  assert.equal(text('safety-latch'), 'Communication timeout');
+  assert.equal(text('run-reset-required'), 'Reset required before another run.');
+  assert.equal(get('reset-execution').disabled, false);
+  assert.equal(get('run-events').querySelectorAll('[data-level="error"]').length, 1);
+
+  setLanguage('sv');
+  t.after(() => setLanguage('en'));
+  translatePage();
+  setProgram({});
+  assert.equal(text('safety-latch'), 'Kommunikationsavbrott');
+  assert.equal(text('run-reset-required'), 'Återställning krävs innan en ny körning.');
+  fetchStatus = () => replyWithStatus({...idleStatus, run: {...run, elapsed_ms: 5050}});
+  t.mock.timers.tick(1000);
+  await flushRequests();
+  assert.equal(text('safety-latch'), 'Ingen aktiv spärr');
+  assert.equal(text('run-reset-required'), '');
+  assert.equal(text('run-failure'), '');
+  assert.equal(text('run-elapsed'), '00:05');
+  assert.equal(get('run-program').disabled, false);
+});
+
+test('Focus Mode emergency stop takes priority over an outstanding status poll', async (t) => {
+  const get = openWorkspace(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  setupWorkspacePanels({preset: 'beginner', visiblePanels: ['run-drawer']}, () => {});
+  let replyToPoll;
+  const estop = {...idleStatus, execution_state: 'ESTOP', safety_latch: 'ESTOP_ACTIVE'};
+  const fetch = t.mock.method(globalThis, 'fetch', async path =>
+    path === '/api/runs/current' ? new Promise(resolve => { replyToPoll = resolve; }) : replyWithStatus(estop));
+  setupExecutionPanel(setupMessagesPanel(), () => {});
+  get('focus-mode').click();
+  assert.equal(get('run-drawer').hidden, true);
+  assert.equal(get('emergency-stop').disabled, false);
+  get('emergency-stop').click();
+  assert.equal(fetch.mock.calls[1].arguments[0], '/api/execution/estop');
+  await flushRequests();
+  replyToPoll(replyWithStatus(idleStatus));
+  await flushRequests();
+  get('focus-mode').click();
+  assert.equal(get('run-drawer').hidden, false);
+  assert.equal(get('run-state').textContent, 'Emergency stop active');
+  assert.equal(get('safety-latch').textContent, 'Emergency stop');
+  assert.equal(get('run-program').disabled, true);
 });
 
 test('opening a collapsed JSON parent leaves its nested sections folded', (t) => {

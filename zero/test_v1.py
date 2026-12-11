@@ -1,5 +1,6 @@
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -96,7 +97,15 @@ class RunTests(unittest.TestCase):
         self.assertEqual(client.post("/api/execution/reset").status_code, 202)
         while client.get("/api/runs/current").json()["control_pending"] and time.monotonic() < deadline:
             time.sleep(0.005)
-        self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "IDLE")
+        snapshot = client.get("/api/runs/current").json()
+        self.assertEqual(snapshot["execution_state"], "IDLE")
+        events = {event["code"]: event for event in snapshot["diagnostics"]["events"]}
+        self.assertEqual(events["estop"]["severity"], "warning")
+        self.assertEqual(events["estop"]["run_id"], response.json()["run"]["run_id"])
+        self.assertEqual(events["estop_confirmed"]["details"]["safety_latch"], "ESTOP_ACTIVE")
+        self.assertIsNone(events["reset_confirmed"]["details"]["safety_latch"])
+        self.assertLess(events["estop"]["seq"], events["estop_confirmed"]["seq"])
+        self.assertLess(events["estop_confirmed"]["seq"], events["reset_confirmed"]["seq"])
 
     def test_heartbeat_loss_during_hub_wait_requires_reset(self):
         pico = SimulatedPico(watchdog_ms=60)
@@ -118,11 +127,21 @@ class RunTests(unittest.TestCase):
             snapshot = self.await_state(client, "failed")
             self.assertFalse(snapshot["robot_connected"])
             self.assertEqual(snapshot["run"]["error"]["code"], "COMM_TIMEOUT")
+            events = snapshot["diagnostics"]["events"]
+            unavailable, = [event for event in events if event["code"] == "pico_unreachable"]
+            failed, = [event for event in events if event["severity"] == "error"]
+            self.assertEqual(unavailable["run_id"], snapshot["run"]["run_id"])
+            self.assertLess(unavailable["seq"], failed["seq"])
             disconnected.clear()
             deadline = time.monotonic() + 2
             while not client.get("/api/runs/current").json()["robot_connected"] and time.monotonic() < deadline:
                 time.sleep(0.005)
-            self.assertEqual(client.get("/api/runs/current").json()["execution_state"], "FAULT")
+            snapshot = client.get("/api/runs/current").json()
+            self.assertEqual(snapshot["execution_state"], "FAULT")
+            self.assertEqual(
+                [event["code"] for event in snapshot["diagnostics"]["events"] if event["code"].startswith("pico_")],
+                ["pico_connected", "pico_unreachable", "pico_connected"],
+            )
             self.assertEqual(client.post("/api/runs", json=program).status_code, 409)
             self.assertEqual(client.post("/api/execution/reset").status_code, 202)
 
@@ -153,6 +172,17 @@ class RunTests(unittest.TestCase):
                 self.assertGreaterEqual(done["run"]["elapsed_ms"], 140)
                 self.assertEqual(pico.motors[0].direction, "stopped")
                 self.assertEqual(pico.motors[0].speed, 0)
+                events = done["diagnostics"]["events"]
+                self.assertEqual(
+                    [event["code"] for event in events],
+                    ["pico_connected", "accepted", "running", "container_started", "container_finished", "completed"],
+                )
+                self.assertEqual(events[3]["robot_execution_id"], done["run"]["robot_execution"]["execution_id"])
+                self.assertEqual(events[4]["step_path"], "/steps/0")
+                self.assertTrue(events[-1]["details"]["shutdown_confirmed"])
+                same_run = client.get("/api/runs/current").json()
+                self.assertEqual(same_run["diagnostics"], done["diagnostics"])
+                self.assertEqual(same_run["run"]["elapsed_ms"], done["run"]["elapsed_ms"])
             finally:
                 reconnect.close()
 
@@ -174,7 +204,10 @@ class RunTests(unittest.TestCase):
 
     def test_api_errors_and_stop(self):
         client = self.client()
-        self.assertEqual(client.get("/api/runs/current").json(), {
+        initial = client.get("/api/runs/current").json()
+        diagnostics = initial.pop("diagnostics")
+        self.assertEqual([event["code"] for event in diagnostics["events"]], ["pico_connected"])
+        self.assertEqual(initial, {
             "execution_state": "IDLE", "pico_link": "ok", "run": None,
             "safety_latch": None, "control_pending": False, "control_error": None, "robot_connected": True,
         })
@@ -200,6 +233,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(snapshot["execution_state"], "IDLE")
         cancelled = snapshot["run"]
         self.assertEqual([event["kind"] for event in cancelled["events"]], ["accepted", "stop_requested", "cancelled"])
+        cancellation = snapshot["diagnostics"]["events"][-1]
+        self.assertEqual((cancellation["run_id"], cancellation["code"]), (run_id, "cancelled"))
+        self.assertTrue(cancellation["details"]["shutdown_confirmed"])
 
         client.post("/api/runs", json=hub_program())
         self.assertEqual(client.post(f"/api/runs/{run_id}/stop").status_code, 404)
@@ -309,9 +345,90 @@ class RunTests(unittest.TestCase):
 
         step = container({"op": "motor.set_speed", "motor": 0, "speed": {"var": "speed"}})
         client.post("/api/runs", json=hub_program(step))
-        error = self.await_state(client, "failed")["run"]["error"]
+        snapshot = self.await_state(client, "failed")
+        error = snapshot["run"]["error"]
         self.assertEqual(error["code"], "UNDEFINED_VARIABLE")
         self.assertEqual(error["robot_step_path"], "/tasks/0/steps/0/speed")
+        failure, = [
+            event for event in snapshot["diagnostics"]["events"]
+            if event["run_id"] == snapshot["run"]["run_id"] and event["severity"] == "error"
+        ]
+        self.assertEqual(failure["code"], "failed")
+        for field in ("message", "step_path", "robot_step_path"):
+            self.assertEqual(failure[field], error[field])
+        self.assertEqual(failure["error_code"], error["code"])
+
+    def test_idle_link_events_survive_polling_and_a_subsequent_run(self):
+        pico = SimulatedPico()
+        disconnected = Event()
+
+        class DropLink:
+            def exchange(self, line, timeout):
+                if disconnected.is_set():
+                    raise TimeoutError
+                return pico.exchange(line, timeout)
+
+        service = RunService(DropLink())
+        service.heartbeat(force=True)
+        service.heartbeat(force=True)
+        disconnected.set()
+        service.heartbeat(force=True)
+        service.heartbeat(force=True)
+        disconnected.clear()
+        service.heartbeat(force=True)
+        service.submit({**hub_program(), "steps": []})
+        service.execute(service.run)
+        feed = service.snapshot()["diagnostics"]
+        events = feed["events"]
+        self.assertEqual(feed, service.snapshot()["diagnostics"])
+        self.assertEqual([event["code"] for event in events], [
+            "pico_connected", "pico_unreachable", "pico_connected", "accepted", "running", "completed",
+        ])
+        self.assertIsNone(events[1]["run_id"])
+        self.assertEqual(events[1]["severity"], "warning")
+        self.assertEqual([event["seq"] for event in events], list(range(1, 7)))
+        self.assertTrue(all(datetime.fromisoformat(event["timestamp"]).utcoffset() == timedelta(0)
+                            for event in events))
+
+    def test_diagnostics_retention_and_hub_restart(self):
+        client = self.client()
+        for _ in range(101):
+            self.assertEqual(client.post("/api/execution/reset").status_code, 409)
+        feed = client.get("/api/runs/current").json()["diagnostics"]
+        self.assertEqual([event["seq"] for event in feed["events"]], list(range(3, 103)))
+        self.assertTrue(all(event["code"] == "reset_rejected" and event["error_code"] == "RESET_FAILED"
+                            for event in feed["events"]))
+
+        restart = self.client()
+        new_feed = restart.get("/api/runs/current").json()["diagnostics"]
+        self.assertNotEqual(new_feed["hub_instance_id"], feed["hub_instance_id"])
+        self.assertEqual([event["seq"] for event in new_feed["events"]], [1])
+
+    def test_repeated_pico_control_failures_are_distinct(self):
+        pico = SimulatedPico()
+
+        class NoReset:
+            def exchange(self, line, timeout):
+                request = decode_line(line)
+                if request["op"] == "reset":
+                    # Return the current latched state without applying Reset.
+                    line = encode_line({**request, "op": "heartbeat"})
+                return pico.exchange(line, timeout)
+
+        service = RunService(NoReset())
+        service.heartbeat()
+        service.emergency_stop()
+        service.perform_control("estop")
+        for _ in range(2):
+            service.reset()
+            service.perform_control("reset")
+
+        events = service.snapshot()["diagnostics"]["events"]
+        first, second = [event for event in events if event["severity"] == "error"]
+        self.assertEqual((first["code"], first["error_code"]), ("reset_failed", "RESET_FAILED"))
+        self.assertEqual((second["code"], second["error_code"]), ("reset_failed", "RESET_FAILED"))
+        self.assertLess(first["seq"], second["seq"])
+        self.assertEqual(service.snapshot()["execution_state"], "ESTOP")
 
 
 class SimulatorTests(unittest.TestCase):

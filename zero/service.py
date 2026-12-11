@@ -27,6 +27,11 @@ EXECUTION_TRANSITIONS = {
     "ESTOP": {"IDLE"},
 }
 ACTIVE_EXECUTION_STATES = {"PREPARING", "RUNNING", "STOPPING"}
+DIAGNOSTIC_LIMIT = 100
+
+
+def utc_timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
 class Cancelled(Exception):
@@ -52,8 +57,9 @@ class Run:
         self.events.append({
             "seq": self.event_sequence, "kind": kind, "message": message,
             "step_path": self.step_path,
-            "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "timestamp": utc_timestamp(),
         })
+        return self.events[-1]["timestamp"]
 
     def snapshot(self):
         return {
@@ -80,6 +86,10 @@ class RunService:
         self.last_heartbeat = None
         self.supervision_started = time.monotonic()
         self.condition = Condition()
+        self.hub_instance_id = uuid4().hex
+        self.diagnostic_events = deque(maxlen=DIAGNOSTIC_LIMIT)
+        self.diagnostic_sequence = 0
+        self.diagnostic_link = "unknown"
         self.run = None
         self.execution_state = "IDLE"
         self.pico_link = "unknown"
@@ -112,7 +122,51 @@ class RunService:
                 "robot_connected": self.robot_connected(),
                 "control_pending": self.control_operation is not None,
                 "control_error": deepcopy(self.control_error),
+                "diagnostics": {
+                    "hub_instance_id": self.hub_instance_id,
+                    "events": deepcopy(list(self.diagnostic_events)),
+                },
             }
+
+    def record_diagnostic(self, kind, message, *, severity="info", run=None, error=None,
+                          timestamp=None, details=None):
+        # Callers hold the condition so events and the associated state publish together.
+        self.diagnostic_sequence += 1
+        self.diagnostic_events.append({
+            "seq": self.diagnostic_sequence,
+            "timestamp": timestamp or utc_timestamp(),
+            "severity": severity,
+            "code": kind,
+            "message": message,
+            "run_id": run.run_id if run else None,
+            "robot_execution_id": run.robot_execution["execution_id"] if run and run.robot_execution else None,
+            "step_path": (error and error["step_path"]) or (run.step_path if run else None),
+            "robot_step_path": error["robot_step_path"] if error else None,
+            "error_code": error["code"] if error else None,
+            "details": details,
+        })
+
+    def record_run(self, run, kind, message, **diagnostic):
+        timestamp = run.record(kind, message)
+        self.record_diagnostic(kind, message, run=run, timestamp=timestamp, **diagnostic)
+
+    def record_link(self, link, run):
+        if link == self.diagnostic_link:
+            return
+        previous = self.diagnostic_link
+        self.diagnostic_link = link
+        if link == "ok":
+            self.record_diagnostic("pico_connected", "Pico connection verified", run=run,
+                                   details={"previous_link": previous})
+        else:
+            self.record_diagnostic("pico_unreachable", "Pico connection unavailable",
+                                   severity="warning", run=run, details={"previous_link": previous})
+
+    def reject_control(self, operation, code, message, *, run_id=None):
+        error = ProgramError(code, message)
+        self.record_diagnostic(f"{operation}_rejected", message, severity="error",
+                               error=error.detail, details={"requested_run_id": run_id} if run_id else None)
+        raise error
 
     def robot_connected(self):
         return (
@@ -137,6 +191,7 @@ class RunService:
                 now = time.monotonic()
                 previous_heartbeat = self.last_heartbeat
                 self.last_heartbeat = now
+                self.record_link("ok", run)
                 self.execution_id = max(self.execution_id, response["retained_execution_id"])
                 fault = self.safety_latch
                 orphaned = previous_heartbeat is None and response["retained_state"] in ("ready", "running")
@@ -159,6 +214,8 @@ class RunService:
             if self.execution_state in ("IDLE", "COMPLETED"):
                 self.transition("FAULT")
                 self.control_error = error.detail
+                self.record_diagnostic("safety_fault", error.detail["message"],
+                                       severity="error", error=error.detail)
 
     def transition(self, state):
         # Callers hold the condition so lifecycle and run snapshots agree.
@@ -181,7 +238,7 @@ class RunService:
                 raise ProgramError("ROBOT_UNAVAILABLE", "Robot connection and safety state are not verified")
             self.run = Run(program)
             self.transition("PREPARING")
-            self.run.record("accepted", "Program accepted")
+            self.record_run(self.run, "accepted", "Program accepted")
             self.condition.notify()
             return self.snapshot()
 
@@ -189,7 +246,8 @@ class RunService:
         with self.condition:
             run = self.run
             if run is None or run.run_id != run_id:
-                raise ProgramError("RUN_NOT_FOUND", "Run ID does not match the retained run")
+                self.reject_control("stop", "RUN_NOT_FOUND", "Run ID does not match the retained run",
+                                    run_id=run_id)
             if self.execution_state not in ACTIVE_EXECUTION_STATES:
                 return 200, self.snapshot()
             self.request_stop(run)
@@ -197,11 +255,15 @@ class RunService:
 
     def emergency_stop(self):
         with self.condition:
+            interrupted_run = None
             if self.execution_state in ACTIVE_EXECUTION_STATES:
+                interrupted_run = self.run
                 self.run.stop.set()
                 self.run.state = "cancelled"
                 self.run.finished_at = time.monotonic()
                 self.run.record("estop", "Emergency stop requested")
+            self.record_diagnostic("estop", "Emergency stop requested",
+                                   severity="warning", run=interrupted_run)
             self.transition("ESTOP")
             self.control_operation = "estop"
             self.control_error = None
@@ -211,9 +273,9 @@ class RunService:
     def reset(self):
         with self.condition:
             if self.execution_state not in ("FAULT", "ESTOP") or self.control_operation:
-                raise ProgramError("RESET_FAILED", "Reset is unavailable in the current state")
+                self.reject_control("reset", "RESET_FAILED", "Reset is unavailable in the current state")
             if not self.robot_connected():
-                raise ProgramError("ROBOT_UNAVAILABLE", "Robot connection is not verified")
+                self.reject_control("reset", "ROBOT_UNAVAILABLE", "Robot connection is not verified")
             self.control_operation = "reset"
             self.control_error = None
             self.condition.notify()
@@ -234,6 +296,11 @@ class RunService:
                 return
             self.control_operation = None
             self.control_error = error
+            if error is not None:
+                self.record_diagnostic(f"{operation}_failed", error["message"], severity="error", error=error)
+            else:
+                self.record_diagnostic(f"{operation}_confirmed", f"Pico confirmed {operation}",
+                                       details={"safety_latch": response["safety_latch"]})
             if operation == "reset" and error is None:
                 self.transition("IDLE")
 
@@ -242,7 +309,7 @@ class RunService:
             self.transition("STOPPING")
             run.stop.set()
             run.state = "stopping"
-            run.record("stop_requested", "Stop requested")
+            self.record_run(run, "stop_requested", "Stop requested")
 
     def work(self):
         while True:
@@ -278,11 +345,13 @@ class RunService:
 
     def execute(self, run):
         error = None
+        shutdown_error = None
         try:
             with self.condition:
                 self.check_stop(run)
                 self.transition("RUNNING")
                 run.state = "running"
+                self.record_diagnostic("running", "Run started", run=run)
             self.steps(run, run.program["steps"], {}, "/steps")
         except Cancelled:
             pass
@@ -298,6 +367,7 @@ class RunService:
             try:
                 self.stop_robot(run)
             except ProgramError as exc:
+                shutdown_error = exc.detail
                 if error is None or run.stop.is_set():
                     error = ProgramError("STOP_TIMEOUT", exc.detail["message"], run.step_path).detail
 
@@ -309,17 +379,18 @@ class RunService:
             elif run.stop.is_set() and error is None:
                 self.transition("IDLE")
                 run.state = "cancelled"
-                run.record("cancelled", "Run cancelled")
+                self.record_run(run, "cancelled", "Run cancelled", details={"shutdown_confirmed": True})
             elif error:
                 self.transition("FAULT")
                 run.state = "failed"
                 run.error = error
-                run.record("failed", error["message"])
+                self.record_run(run, "failed", error["message"], severity="error", error=error,
+                                details={"shutdown_error": shutdown_error} if shutdown_error else None)
             else:
                 self.transition("COMPLETED")
                 run.state = "completed"
                 run.step_path = None
-                run.record("completed", "Run completed")
+                self.record_run(run, "completed", "Run completed", details={"shutdown_confirmed": True})
 
     def steps(self, run, steps, variables, path):
         for index, step in enumerate(steps):
@@ -383,6 +454,9 @@ class RunService:
         if response["state"] != "ready":
             raise ProgramError("PROTOCOL_ERROR", "Upload did not return ready", path)
         response = self.start_robot(run)
+        with self.condition:
+            self.record_diagnostic("container_started", "Pico acknowledged robot container start",
+                                   run=run, details={"state": response["state"]})
         while response["state"] == "running":
             run.stop.wait(min(self.poll_interval, self.heartbeat_interval))
             response = self.request(run, "status")
@@ -396,7 +470,7 @@ class RunService:
         with self.condition:
             self.check_stop(run)
             variables.update(bindings)
-            run.record("container_finished", "Robot container finished")
+            self.record_run(run, "container_finished", "Robot container finished")
             run.state = "running"
 
     @staticmethod
@@ -432,6 +506,9 @@ class RunService:
     def observe(self, run, link, state=None):
         with self.condition:
             self.pico_link = link
+            if link == "unreachable" or self.robot_connected():
+                active_run = self.run if self.execution_state in ACTIVE_EXECUTION_STATES else None
+                self.record_link(link, run or active_run)
             if state is not None and run is not None and run.robot_execution is not None:
                 run.robot_execution["state"] = state
 
