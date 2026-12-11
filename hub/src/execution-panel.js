@@ -23,7 +23,7 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
   const estopButton = get('emergency-stop');
   let program;
   let snapshot;
-  let connected = false;
+  let connected;
   let pending = false;
   let emergencyPending = false;
   let generation = 0;
@@ -31,8 +31,6 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
   let changingRun = false;
   let noticeKey;
   let noticeError;
-  let reportedFailure;
-  let reportedControlError;
   let reconcileNeeded = true;
   let timer;
 
@@ -85,15 +83,8 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
     const notice = noticeError ? errorText(noticeError) : noticeKey ? t(noticeKey) : '';
     if (get('run-notice').textContent !== notice) get('run-notice').textContent = notice;
 
-    messages.update(run);
-    const controlError = snapshot?.control_error;
-    const controlErrorKey = controlError && JSON.stringify(controlError);
-    if (controlErrorKey && controlErrorKey !== reportedControlError) messages.diagnostic(controlError);
-    reportedControlError = controlErrorKey;
-    if (run?.error && reportedFailure !== run.run_id) {
-      reportedFailure = run.run_id;
-      messages.diagnostic(run.error);
-    }
+    messages.update(snapshot?.diagnostics);
+    messages.connection(connected);
   }
 
   async function request(path, options) {
@@ -154,7 +145,9 @@ export function setupExecutionPanel(messages, setLanguageLocked) {
       const data = await request(path, {method: 'POST', ...options});
       if (data?.error) {
         noticeError = data.error;
-        messages.diagnostic(data.error);
+        // The shared feed records Stop and Reset rejections. Run validation
+        // and admission rejections are only returned to the requesting tab.
+        if (path === '/api/runs' || !snapshot?.diagnostics) messages.diagnostic(data.error);
         await current();
       }
     } catch (error) {

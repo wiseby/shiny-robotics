@@ -48,18 +48,99 @@ test('focus mode restores a saved custom layout without changing preferences', (
   assert.deepEqual(loadWorkspacePreferences(), preferences);
 });
 
-test('clearing messages does not replay events on the next poll', (t) => {
+const diagnostic = (seq, code, severity = 'info', context = {}) => ({
+  seq, code, severity, timestamp: '2026-12-09T08:00:00Z', ...context,
+});
+const feed = (hub_instance_id, ...events) => ({hub_instance_id, events});
+
+test('message terminal retains its cursor after Clear and reconciles gaps and restarts', (t) => {
   const get = openWorkspace(t);
   const {update} = setupMessagesPanel();
-  const accepted = {seq: 1, kind: 'accepted', message: 'Program accepted', timestamp: '2026-12-09T08:00:00Z'};
-  update({run_id: 'first', events: [accepted]});
-  assert.equal(get('run-events').querySelector('time').dateTime, accepted.timestamp);
+  const list = get('run-events');
+  const codes = () => Array.from(list.children, row => row.querySelector('span + span').textContent);
+  const accepted = diagnostic(1, 'accepted', 'info', {run_id: 'first'});
+  update(feed('hub-1', accepted));
+  assert.equal(list.querySelector('time').dateTime, accepted.timestamp);
   get('clear-messages').click();
-  update({run_id: 'first', events: [accepted, {seq: 2, kind: 'failed', message: 'Run failed'}]});
-  assert.equal(get('run-events').children.length, 1);
-  assert.equal(get('run-events').firstElementChild.dataset.level, 'error');
-  update({run_id: 'second', events: [accepted]});
-  assert.equal(get('run-events').children.length, 2);
+  update(feed('hub-1', accepted));
+  assert.equal(list.children.length, 0);
+  assert.equal(get('clear-messages').disabled, true);
+
+  const failure = diagnostic(3, 'failed', 'error', {run_id: 'first', error_code: 'MISSING_RESULT'});
+  const nextRun = diagnostic(4, 'accepted', 'info', {run_id: 'second'});
+  update(feed('hub-1', failure, nextRun));
+  update(feed('hub-1', failure, nextRun));
+  assert.deepEqual(codes(), ['Some earlier events are no longer available.', 'Run failed', 'Program accepted']);
+  update(feed('hub-2', diagnostic(1, 'pico_connected')));
+  update(feed('hub-2', diagnostic(1, 'pico_connected')));
+  assert.deepEqual(codes().slice(-2), ['Hub restarted. Earlier events may be unavailable.', 'Pico connection verified']);
+});
+
+test('message terminal filters localized rows, preserves details and follows visible arrivals', (t) => {
+  const get = openWorkspace(t);
+  const {update, connection} = setupMessagesPanel();
+  const list = get('run-events');
+  const filter = get('message-filter');
+  const visible = () => Array.from(list.children).filter(row => !row.hidden);
+  let scrollTop = 0;
+  let scrollWrites = 0;
+  Object.defineProperties(list, {
+    clientHeight: {value: 20},
+    scrollHeight: {get: () => visible().length * 20},
+    scrollTop: {
+      get: () => scrollTop,
+      set: value => { scrollWrites += 1; scrollTop = Math.max(0, Math.min(value, list.scrollHeight - 20)); },
+    },
+  });
+  const accepted = diagnostic(1, 'accepted');
+  const lost = diagnostic(2, 'pico_unreachable', 'warning');
+  const failed = diagnostic(3, 'failed', 'error', {
+    run_id: 'run', error_code: 'ROBOT_RUNTIME_ERROR', step_path: '/steps/0',
+    robot_step_path: '/tasks/0', message: '<example fault>',
+  });
+  update(feed('hub', accepted, lost, failed));
+  assert.equal(list.scrollTop, 40);
+  list.scrollTop = 0;
+  update(feed('hub', diagnostic(4, 'running')));
+  assert.equal(list.scrollTop, 0);
+  filter.value = 'warning';
+  filter.dispatchEvent(new window.Event('change'));
+  assert.equal(visible().length, 1);
+  const writes = scrollWrites;
+  update(feed('hub', diagnostic(5, 'completed')));
+  assert.equal(scrollWrites, writes);
+  connection(true);
+  connection(false);
+  connection(false);
+  connection(true);
+  assert.equal(visible().length, 2);
+  assert.equal(list.scrollTop, 20);
+  assert.deepEqual(Array.from(list.querySelectorAll('li')).slice(-2).map(row => row.dataset.level), ['warning', 'info']);
+
+  filter.value = 'error';
+  filter.dispatchEvent(new window.Event('change'));
+  setLanguage('sv');
+  t.after(() => setLanguage('en'));
+  translatePage();
+  const [fault] = visible();
+  assert.match(fault.textContent, /Fel.*Körningen misslyckades.*ROBOT_RUNTIME_ERROR.*\/steps\/0.*\/tasks\/0/);
+  assert.match(fault.querySelector('pre').textContent, /<example fault>/);
+  assert.equal(fault.querySelector('pre').children.length, 0);
+  assert.equal(fault.querySelector('summary').textContent, 'Detaljer');
+});
+
+test('message terminal bounds its history independently of the feed cursor', (t) => {
+  const get = openWorkspace(t);
+  const {update} = setupMessagesPanel();
+  const list = get('run-events');
+  for (let seq = 1; seq <= 1001; seq += 100) {
+    const length = Math.min(100, 1002 - seq);
+    update(feed('hub', ...Array.from({length}, (_, index) => diagnostic(seq + index, 'running'))));
+  }
+  assert.equal(list.childElementCount, 1000);
+  assert.match(list.firstElementChild.querySelector('pre').textContent, /"seq": 2,/);
+  update(feed('hub', diagnostic(1001, 'running')));
+  assert.equal(list.childElementCount, 1000);
 });
 
 const idleStatus = {
@@ -106,7 +187,9 @@ test('execution panel distinguishes live status, retained status and verified re
 
   const fault = {
     ...idleStatus, execution_state: 'FAULT', pico_link: 'unreachable', robot_connected: false,
-    safety_latch: 'COMM_TIMEOUT', control_error: {code: 'COMM_TIMEOUT', message: 'Watchdog timed out'}, run,
+    safety_latch: 'COMM_TIMEOUT', control_error: {code: 'COMM_TIMEOUT', message: 'Watchdog timed out'},
+    run: {...run, error: {code: 'COMM_TIMEOUT', message: 'Watchdog timed out'}},
+    diagnostics: feed('hub', diagnostic(1, 'failed', 'error', {error_code: 'COMM_TIMEOUT'})),
   };
   fetchStatus = () => replyWithStatus(fault);
   t.mock.timers.tick(0);
@@ -117,6 +200,7 @@ test('execution panel distinguishes live status, retained status and verified re
   assert.equal(text('robot-execution'), '7 · Unknown');
   assert.equal(text('safety-latch'), 'Communication timeout (last known)');
   assert.match(text('run-failure'), /Latest error.*watchdog timed out/);
+  assert.equal(get('run-events').querySelectorAll('[data-level="error"]').length, 1);
   assert.equal(get('reset-execution').disabled, true);
 
   fetchStatus = () => replyWithStatus({...fault, pico_link: 'ok', robot_connected: true});
@@ -126,6 +210,7 @@ test('execution panel distinguishes live status, retained status and verified re
   assert.equal(text('safety-latch'), 'Communication timeout');
   assert.equal(text('run-reset-required'), 'Reset required before another run.');
   assert.equal(get('reset-execution').disabled, false);
+  assert.equal(get('run-events').querySelectorAll('[data-level="error"]').length, 1);
 
   setLanguage('sv');
   t.after(() => setLanguage('en'));

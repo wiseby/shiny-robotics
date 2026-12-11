@@ -258,6 +258,25 @@ dd {
   color: #9a321d;
 }
 
+#run-events [data-level="warning"] .message-level {
+  color: #805000;
+}
+
+#run-events details {
+  margin-block-start: 0.15rem;
+  font-size: 0.85em;
+}
+
+#run-events details:not([open]) {
+  display: inline-block;
+  margin-inline-start: 0.5rem;
+}
+
+#run-events pre {
+  margin-block: 0.25rem;
+  white-space: pre-wrap;
+}
+
 .json-actions {
   display: flex;
   flex-wrap: wrap;

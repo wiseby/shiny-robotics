@@ -104,6 +104,22 @@ Workspace tests exercise live and last-known status, a delayed status reply,
 Pico link loss and recovery, English and Swedish labels, and E-stop priority
 while a status request is outstanding in Focus Mode.
 
+## M4.3 implementation
+
+The terminal reads the shared `diagnostics` feed from the current status
+snapshot and from successful control responses. It uses the hub instance and
+sequence to skip repeated events. Within an instance, a jump after a known
+sequence shows a history gap. A new instance shows a restart notice and starts
+tracking the new sequence. The terminal records this tab's Hub connection
+changes and request failures that only the tab can observe.
+
+The list keeps up to 1,000 timestamped rows and filters by All, Info, Warning
+or Error. It follows visible arrivals when scrolled to the bottom. Known
+summaries and severity labels are available in English and Swedish. Details
+preserve the original Hub message, identifiers, paths and structured
+diagnostic data. Clear removes the current tab's rows while retaining its feed
+cursor. Reload starts a new view of the Hub's retained history.
+
 ## Acceptance checks
 
 | Scenario | Expected result |
