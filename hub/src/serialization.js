@@ -5,6 +5,7 @@
  */
 
 import * as Blockly from 'blockly';
+import {syncFunctions} from './blocks/functions.js';
 
 const storageKey = 'shinyRoboticsHubWorkspaceV1';
 const legacyKey = 'shinyRoboticsWorkspace';
@@ -23,15 +24,20 @@ export function load(workspace) {
     ? {blocks: JSON.parse(legacy), programId: 'my-first-program'}
     : JSON.parse(saved);
 
+  restoreBlocks(workspace, blocks, legacy !== null);
+  if (legacy !== null) save(workspace, programId);
+  return programId;
+}
+
+export function restoreBlocks(workspace, blocks, legacy = false) {
   Blockly.Events.disable();
   try {
     Blockly.serialization.workspaces.load(blocks, workspace, {recordUndo: false});
-    if (legacy !== null) wrapLegacyTasks(workspace);
+    if (legacy) wrapLegacyTasks(workspace);
+    syncFunctions(workspace);
   } finally {
     Blockly.Events.enable();
   }
-  if (legacy !== null) save(workspace, programId);
-  return programId;
 }
 
 function wrapLegacyTasks(workspace) {

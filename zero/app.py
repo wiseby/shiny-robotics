@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .pico import SimulatedPico, reject_constant
-from .programs import ProgramError
+from .programs import MAX_CALL_DEPTH, ProgramError
 from .service import RunService
 
 MAX_PROGRAM_BYTES = 256 * 1024
@@ -36,7 +36,7 @@ def default_dist():
 
 def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
                request_timeout=1.0, retries=1, poll_interval=0.25,
-               heartbeat_interval=None, communication_timeout=None):
+               heartbeat_interval=None, communication_timeout=None, max_call_depth=None):
     heartbeat_interval = (
         heartbeat_interval if heartbeat_interval is not None
         else float(os.environ.get("SHINY_ROBOTICS_HEARTBEAT_MS", "250")) / 1000
@@ -45,6 +45,8 @@ def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
         communication_timeout if communication_timeout is not None
         else float(os.environ.get("SHINY_ROBOTICS_COMMUNICATION_TIMEOUT_MS", "1000")) / 1000
     )
+    if max_call_depth is None:
+        max_call_depth = int(os.environ.get("SHINY_ROBOTICS_MAX_CALL_DEPTH", MAX_CALL_DEPTH))
     motor_ids = tuple(motor_ids)
     dist = Path(dist_dir) if dist_dir is not None else default_dist()
 
@@ -63,7 +65,8 @@ def create_app(*, dist_dir=None, transport_factory=None, motor_ids=(0, 1),
                 transport = SimulatedPico(motor_ids, watchdog_ms=communication_timeout * 1000)
             service = RunService(transport, motor_ids, request_timeout=request_timeout,
                                  retries=retries, poll_interval=poll_interval,
-                                 heartbeat_interval=heartbeat_interval, communication_timeout=communication_timeout)
+                                 heartbeat_interval=heartbeat_interval, communication_timeout=communication_timeout,
+                                 max_call_depth=max_call_depth)
             app.state.runs = service
             await run_in_threadpool(service.heartbeat)
             service.start()

@@ -7,6 +7,7 @@
 import * as Blockly from 'blockly';
 import {blocks as controlBlocks} from './blocks/control.js';
 import {blocks as hubBlocks} from './blocks/hub.js';
+import {blocks as functionBlocks} from './blocks/functions.js';
 import {blocks as motorBlocks} from './blocks/motors.js';
 import {blocks as taskBlocks} from './blocks/tasks.js';
 import {blocks as timingBlocks} from './blocks/timing.js';
@@ -25,7 +26,9 @@ import './index.css';
 
 init();
 translatePage();
-Blockly.common.defineBlocks({...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks, ...hubBlocks});
+Blockly.common.defineBlocks({
+  ...taskBlocks, ...motorBlocks, ...timingBlocks, ...controlBlocks, ...hubBlocks, ...functionBlocks,
+});
 
 const container = document.getElementById('blocklyDiv');
 let workspace = createWorkspace(container);

@@ -59,6 +59,8 @@ curl -X POST http://127.0.0.1:8000/api/runs/RUN_ID/stop
 
 Use the returned `run.run_id` for Stop. The service retains the active or latest terminal run in memory.
 
+Hub functions execute synchronously on the Zero. Set `SHINY_ROBOTICS_MAX_CALL_DEPTH` to a positive integer to change the default limit of 32 active function calls. The same limit applies during validation and execution. See the [function program format](../docs/hub-program-format-v1.md#functions).
+
 For a UART smoke test, submit the wait-only program above first. Poll `GET /api/runs/current` until `pico_link` is `ok` and both `run.state` and `run.robot_execution.state` are `completed`. Then submit this motor program in the same server session.
 
 ```sh
