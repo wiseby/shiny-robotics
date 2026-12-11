@@ -288,6 +288,7 @@ summary {
 
 .run-actions button:enabled:hover {
   background: var(--action-hover);
+  cursor: pointer;
 }
 
 button, select, #program-id {
