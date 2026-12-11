@@ -50,26 +50,32 @@
       <aside class="workspace-sidebar" id="workspace-sidebar" aria-label="Program tools" data-i18n-aria-label="workspace.tools">
         <section class="panel" id="run-drawer" aria-labelledby="execution-heading">
           <h2 id="execution-heading" data-i18n="workspace.execution">Execution</h2>
-          <div class="run-actions">
-            <button type="button" id="run-program" disabled data-i18n="execution.run">Run program</button>
-            <button type="button" id="stop-program" disabled data-i18n="execution.stop">Stop</button>
-            <button type="button" id="reset-execution" disabled data-i18n="execution.reset">Reset</button>
-          </div>
-          <dl>
-            <dt data-i18n="execution.zeroConnection">Zero connection</dt><dd id="zero-connection"></dd>
-            <dt data-i18n="execution.picoLink">Pico link</dt><dd id="pico-link"></dd>
-          </dl>
-          <p id="run-freshness" role="status"></p>
-          <dl>
-            <dt data-i18n="execution.runState">Run state</dt><dd id="run-state" role="status"></dd>
-            <dt data-i18n="execution.safetyLatch">Pico safety latch</dt><dd id="safety-latch"></dd>
-            <dt data-i18n="execution.elapsed">Elapsed time</dt><dd id="run-elapsed"></dd>
-            <dt data-i18n="execution.robotExecution">Robot execution</dt><dd id="robot-execution"></dd>
-          </dl>
-          <p id="run-position"></p>
-          <p id="run-reset-required"></p>
-          <p id="run-notice" role="status"></p>
-          <p id="run-failure" role="alert"></p>
+          <section class="device-card zero-card" aria-labelledby="zero-heading">
+            <h3 id="zero-heading" data-i18n="execution.zeroDevice">Raspberry Pi Zero</h3>
+            <dl>
+              <dt data-i18n="execution.zeroConnection">Zero connection</dt><dd id="zero-connection"></dd>
+              <dt data-i18n="execution.runState">Run state</dt><dd id="run-state" role="status"></dd>
+              <dt data-i18n="execution.elapsed">Elapsed time</dt><dd id="run-elapsed"></dd>
+            </dl>
+            <p id="run-freshness" role="status"></p>
+            <p id="run-position"></p>
+            <div class="run-actions">
+              <button type="button" id="run-program" disabled data-i18n="execution.run">Run program</button>
+              <button type="button" id="stop-program" disabled data-i18n="execution.stop">Stop</button>
+              <button type="button" id="reset-execution" disabled data-i18n="execution.reset">Reset</button>
+            </div>
+            <p id="run-reset-required"></p>
+            <p id="run-notice" role="status"></p>
+            <p id="run-failure" role="alert"></p>
+          </section>
+          <section class="device-card pico-card" aria-labelledby="pico-heading">
+            <h3 id="pico-heading" data-i18n="execution.picoDevice">Raspberry Pi Pico</h3>
+            <dl>
+              <dt data-i18n="execution.picoLink">Pico link</dt><dd id="pico-link"></dd>
+              <dt data-i18n="execution.robotExecution">Robot execution</dt><dd id="robot-execution"></dd>
+              <dt data-i18n="execution.safetyLatch">Pico safety latch</dt><dd id="safety-latch"></dd>
+            </dl>
+          </section>
         </section>
         <section class="panel" id="generated-panel" aria-labelledby="program-heading" hidden>
           <h2 id="program-heading" data-i18n="workspace.generated">Generated program</h2>

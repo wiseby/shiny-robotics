@@ -18,7 +18,11 @@ export function applyBlocklyMessages() {
 export function createWorkspace(container) {
   applyBlocklyMessages();
   try {
-    const workspace = Blockly.inject(container, {toolbox});
+    const workspace = Blockly.inject(container, {
+      toolbox,
+      move: {scrollbars: true, drag: true, wheel: true},
+      zoom: {controls: true, wheel: true, pinch: true},
+    });
     setupFunctions(workspace);
     return workspace;
   } catch (error) {

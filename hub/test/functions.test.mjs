@@ -393,6 +393,16 @@ function renderedWorkspace(t) {
   };
 }
 
+test('workspace navigation stays enabled after a language switch', (t) => {
+  const editor = renderedWorkspace(t);
+  const initial = editor.open('en');
+  const restored = editor.open('sv', snapshotWorkspace(initial));
+  assert.deepEqual(restored.options.moveOptions, {scrollbars: true, drag: true, wheel: true});
+  assert.equal(restored.options.zoomOptions.controls, true);
+  assert.equal(restored.options.zoomOptions.wheel, true);
+  assert.equal(restored.options.zoomOptions.pinch, true);
+});
+
 test('the rendered Functions flyout follows edits in the parameter mutator', async (t) => {
   const workspace = renderedWorkspace(t).open();
   const category = workspace.getToolbox().getToolboxItems().find((item) => item.getName() === 'Functions');

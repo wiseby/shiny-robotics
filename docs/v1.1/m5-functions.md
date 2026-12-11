@@ -154,3 +154,15 @@ Undo across a language switch and migration of a robot-only save.
 - [x] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
 - [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.
 - [ ] **M5.7 Integration and release acceptance** Run end-to-end checks.
+
+## Deferred review follow-ups
+
+- [ ] **Function call diagnostics (M5.6)** Show the active Hub function chain
+  with the failing step in the execution panel and Messages. Verify Stop and
+  E-stop during nested calls.
+- [ ] **Blockly call-depth validation** Surface the Zero's effective call-depth
+  limit before enabling Run. Blockly currently generates a 33-function chain
+  that the Zero rejects at its default limit of 32.
+- [ ] **Release acceptance (M5.7)** Run a saved Blockly program through the
+  simulator and a physical Pico. Verify browser reload, Stop, E-stop, Reset,
+  and link loss, then record the results here.
