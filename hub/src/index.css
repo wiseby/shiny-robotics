@@ -179,6 +179,14 @@ h1, h2 {
   border-bottom: 1px solid #cad7dc;
 }
 
+#run-drawer dt {
+  font-weight: 600;
+}
+
+#run-freshness, #run-reset-required {
+  font-weight: 650;
+}
+
 summary {
   cursor: pointer;
   font-weight: 650;

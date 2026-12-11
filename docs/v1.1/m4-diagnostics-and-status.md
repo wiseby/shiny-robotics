@@ -82,8 +82,27 @@ container start after a Pico response establishes that it started, including
 recovery from a lost Start reply. The existing per-run events retain their
 M3 semantics.
 
-M4.1 exposes the feed to API clients. Browser rendering and reconciliation
-are planned for M4.2 and M4.3.
+M4.1 exposes the feed to API clients. Rendering the shared events in the
+message terminal and reconciling its cursor are planned for M4.3.
+
+## M4.2 implementation
+
+The execution panel shows the browser's Hub connection and the Hub's verified
+Pico connection separately. Losing the Hub marks the retained run state,
+elapsed time and robot execution as last known and shows the Pico link as
+unknown. A fresh snapshot clears the notice. Replies started before a browser
+connection transition cannot replace that retained view.
+
+Pico link loss while the Hub remains reachable leaves the Hub run state
+current and shows the robot execution state as unknown. A retained Pico
+latch is marked last known until the link is verified again. The panel shows
+the safety latch, the Reset requirement and the latest relevant error
+separately. A verified connection can coexist with a latch that still
+requires Reset. The panel uses the existing M3 status data and control rules.
+
+Workspace tests exercise live and last-known status, a delayed status reply,
+Pico link loss and recovery, English and Swedish labels, and E-stop priority
+while a status request is outstanding in Focus Mode.
 
 ## Acceptance checks
 

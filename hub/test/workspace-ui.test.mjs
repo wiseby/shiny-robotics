@@ -4,7 +4,9 @@ import test from 'node:test';
 import {foldedRanges, unfoldEffect} from '@codemirror/language';
 import {EditorView} from '@codemirror/view';
 import {JSDOM} from 'jsdom';
+import {setupExecutionPanel} from '../src/execution-panel.js';
 import {setupGeneratedProgram} from '../src/generated-program.js';
+import {setLanguage, translatePage} from '../src/i18n/index.js';
 import {setupMessagesPanel} from '../src/messages-panel.js';
 import {setupWorkspacePanels} from '../src/workspace-panels.js';
 import {loadWorkspacePreferences, saveWorkspacePreferences} from '../src/workspace-preferences.js';
@@ -16,6 +18,7 @@ function openWorkspace(t) {
   const globals = {window, document: window.document, MutationObserver: window.MutationObserver};
   const previous = Object.fromEntries(Object.keys(globals).map(key => [key, globalThis[key]]));
   Object.assign(globalThis, globals);
+  t.mock.getter(globalThis, 'navigator', () => window.navigator);
   t.after(() => {
     window.close();
     Object.assign(globalThis, previous);
@@ -57,6 +60,111 @@ test('clearing messages does not replay events on the next poll', (t) => {
   assert.equal(get('run-events').firstElementChild.dataset.level, 'error');
   update({run_id: 'second', events: [accepted]});
   assert.equal(get('run-events').children.length, 2);
+});
+
+const idleStatus = {
+  execution_state: 'IDLE', pico_link: 'ok', robot_connected: true,
+  safety_latch: null, control_pending: false, control_error: null, run: null,
+};
+const replyWithStatus = snapshot => ({ok: true, json: async () => snapshot});
+const flushRequests = () => new Promise(resolve => setImmediate(resolve));
+
+test('execution panel distinguishes live status, retained status and verified recovery', async (t) => {
+  const get = openWorkspace(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const run = {
+    run_id: 'current', program_id: 'program', elapsed_ms: 5050, events: [],
+    robot_execution: {execution_id: 7, state: 'running'},
+  };
+  let fetchStatus = () => replyWithStatus({...idleStatus, execution_state: 'RUNNING', run});
+  t.mock.method(globalThis, 'fetch', async () => fetchStatus());
+  const {setProgram} = setupExecutionPanel(setupMessagesPanel(), () => {});
+  const text = id => get(id).textContent;
+  assert.equal(text('run-elapsed'), 'Unknown');
+  await flushRequests();
+  assert.equal(text('zero-connection'), 'Connected');
+  assert.equal(text('pico-link'), 'Connected');
+  assert.equal(text('run-state'), 'Running');
+  assert.equal(text('robot-execution'), '7 · Running');
+  assert.equal(text('run-elapsed'), '00:05');
+  assert.equal(text('safety-latch'), 'Clear');
+  assert.equal(get('stop-program').disabled, false);
+
+  let replyToOldPoll;
+  fetchStatus = () => new Promise(resolve => { replyToOldPoll = resolve; });
+  t.mock.timers.tick(1000);
+  window.dispatchEvent(new window.Event('offline'));
+  window.dispatchEvent(new window.Event('online'));
+  replyToOldPoll(replyWithStatus(idleStatus));
+  await flushRequests();
+  assert.equal(text('zero-connection'), 'Disconnected');
+  assert.equal(text('pico-link'), 'Unknown');
+  assert.equal(text('run-freshness'), 'Showing last known run details');
+  assert.equal(text('run-elapsed'), '00:05');
+  assert.equal(text('robot-execution'), '7 · Running');
+  assert.equal(get('stop-program').disabled, true);
+
+  const fault = {
+    ...idleStatus, execution_state: 'FAULT', pico_link: 'unreachable', robot_connected: false,
+    safety_latch: 'COMM_TIMEOUT', control_error: {code: 'COMM_TIMEOUT', message: 'Watchdog timed out'}, run,
+  };
+  fetchStatus = () => replyWithStatus(fault);
+  t.mock.timers.tick(0);
+  await flushRequests();
+  assert.equal(text('zero-connection'), 'Connected');
+  assert.equal(text('pico-link'), 'Unreachable');
+  assert.equal(text('run-freshness'), '');
+  assert.equal(text('robot-execution'), '7 · Unknown');
+  assert.equal(text('safety-latch'), 'Communication timeout (last known)');
+  assert.match(text('run-failure'), /Latest error.*watchdog timed out/);
+  assert.equal(get('reset-execution').disabled, true);
+
+  fetchStatus = () => replyWithStatus({...fault, pico_link: 'ok', robot_connected: true});
+  t.mock.timers.tick(1000);
+  await flushRequests();
+  assert.equal(text('pico-link'), 'Connected');
+  assert.equal(text('safety-latch'), 'Communication timeout');
+  assert.equal(text('run-reset-required'), 'Reset required before another run.');
+  assert.equal(get('reset-execution').disabled, false);
+
+  setLanguage('sv');
+  t.after(() => setLanguage('en'));
+  translatePage();
+  setProgram({});
+  assert.equal(text('safety-latch'), 'Kommunikationsavbrott');
+  assert.equal(text('run-reset-required'), 'Återställning krävs innan en ny körning.');
+  fetchStatus = () => replyWithStatus({...idleStatus, run: {...run, elapsed_ms: 5050}});
+  t.mock.timers.tick(1000);
+  await flushRequests();
+  assert.equal(text('safety-latch'), 'Ingen aktiv spärr');
+  assert.equal(text('run-reset-required'), '');
+  assert.equal(text('run-failure'), '');
+  assert.equal(text('run-elapsed'), '00:05');
+  assert.equal(get('run-program').disabled, false);
+});
+
+test('Focus Mode emergency stop takes priority over an outstanding status poll', async (t) => {
+  const get = openWorkspace(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  setupWorkspacePanels({preset: 'beginner', visiblePanels: ['run-drawer']}, () => {});
+  let replyToPoll;
+  const estop = {...idleStatus, execution_state: 'ESTOP', safety_latch: 'ESTOP_ACTIVE'};
+  const fetch = t.mock.method(globalThis, 'fetch', async path =>
+    path === '/api/runs/current' ? new Promise(resolve => { replyToPoll = resolve; }) : replyWithStatus(estop));
+  setupExecutionPanel(setupMessagesPanel(), () => {});
+  get('focus-mode').click();
+  assert.equal(get('run-drawer').hidden, true);
+  assert.equal(get('emergency-stop').disabled, false);
+  get('emergency-stop').click();
+  assert.equal(fetch.mock.calls[1].arguments[0], '/api/execution/estop');
+  await flushRequests();
+  replyToPoll(replyWithStatus(idleStatus));
+  await flushRequests();
+  get('focus-mode').click();
+  assert.equal(get('run-drawer').hidden, false);
+  assert.equal(get('run-state').textContent, 'Emergency stop active');
+  assert.equal(get('safety-latch').textContent, 'Emergency stop');
+  assert.equal(get('run-program').disabled, true);
 });
 
 test('opening a collapsed JSON parent leaves its nested sections folded', (t) => {
