@@ -92,7 +92,7 @@ def expression(value, path, parameters=frozenset()):
     invalid(path, "Expected a scalar, variable or parameter reference, or supported operator expression")
 
 
-def evaluate(value, variables, path):
+def evaluate(value, variables, path, *, parameters=None):
     if not isinstance(value, dict):
         return value
     if "var" in value:
@@ -100,22 +100,28 @@ def evaluate(value, variables, path):
         if name not in variables:
             raise ProgramError("UNDEFINED_VARIABLE", f"Variable {name!r} is undefined", path)
         return variables[name]
+    if "parameter" in value:
+        parameter = value["parameter"]
+        if parameters is None or parameter not in parameters:
+            raise ProgramError("UNDEFINED_PARAMETER", f"Parameter {parameter!r} is undefined", path)
+        return parameters[parameter]
 
     op = value["operator"]
     if op == "not":
         operand_path = pointer(path, "operand")
-        return not boolean(evaluate(value["operand"], variables, operand_path), operand_path)
+        return not boolean(evaluate(value["operand"], variables, operand_path, parameters=parameters),
+                           operand_path)
 
     left_path = pointer(path, "left")
     right_path = pointer(path, "right")
-    left = evaluate(value["left"], variables, left_path)
+    left = evaluate(value["left"], variables, left_path, parameters=parameters)
     if op in ("and", "or"):
         boolean(left, left_path)
         if left == (op == "or"):
             return left
-        return boolean(evaluate(value["right"], variables, right_path), right_path)
+        return boolean(evaluate(value["right"], variables, right_path, parameters=parameters), right_path)
 
-    right = evaluate(value["right"], variables, right_path)
+    right = evaluate(value["right"], variables, right_path, parameters=parameters)
     numeric = type(left) in (int, float) and type(right) in (int, float)
     if op in ("eq", "ne"):
         if not numeric and type(left) is not type(right):
@@ -217,12 +223,12 @@ def validate_robot(program, motor_ids, *, path="", template=False, parameters=fr
             robot_parameter(value, key, field_path, motor_ids, code="INVALID_PROGRAM")
 
 
-def resolve_robot(template, variables, path, motor_ids):
+def resolve_robot(template, variables, path, motor_ids, *, parameters=None):
     program = deepcopy(template)
     for step, key, robot_path in robot_fields(program, ""):
         hub_path = f"{path}/program{robot_path}"
         try:
-            value = evaluate(step[key], variables, hub_path)
+            value = evaluate(step[key], variables, hub_path, parameters=parameters)
             robot_parameter(value, key, hub_path, motor_ids)
         except ProgramError as exc:
             exc.detail["robot_step_path"] = robot_path

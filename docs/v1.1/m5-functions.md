@@ -38,13 +38,33 @@ relevant field with a JSON Pointer. The call graph includes unused functions.
 The validator detects cycles and checks the longest call chain against the
 configured limit, which defaults to 32. The submission path reports validation
 errors for malformed function programs and rejects execution of valid function
-programs until M5.3 supplies the interpreter.
+programs at this stage. M5.3 removes that temporary execution gate.
+
+## M5.3 — Hub function execution
+
+The worker builds the function registry from its run snapshot. Each call
+evaluates required arguments in the caller's scope and declaration order,
+then executes the function body with its own parameter frame and the run's
+shared global variables. The caller resumes when the callee completes.
+Frames release on completion, cancellation or failure. Step paths inside
+functions point to the definition body in the canonical document.
+
+Set `SHINY_ROBOTICS_MAX_CALL_DEPTH` to a positive integer to configure both
+validation and the runtime guard. The default is 32 frames. Robot dispatch
+resolves expressions in the current frame and sends ordinary Robot Program
+JSON v1 to the Pico. The worker uses the existing heartbeat, Stop and
+shutdown paths while executing function bodies.
+
+The Zero tests cover nested calls, ordered argument evaluation, repeated
+calls, global assignments, resolved parallel robot payloads, configured
+depth enforcement and Stop during a nested function. Blockly and dedicated
+function diagnostics are tracked in later M5 tasks.
 
 ## Progress checklist
 
 - [x] **M5.1 Canonical program format** Document definitions, calls, parameter references and compatibility.
 - [x] **M5.2 Function validation** Validate definitions, calls, parameter scope and the dependency graph before a run.
-- [ ] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
+- [x] **M5.3 Hub function execution** Add call frames, argument evaluation and robot template resolution.
 - [ ] **M5.4 Blockly integration** Add definitions, calls and parameter references with stable identities.
 - [ ] **M5.5 Persistence and internationalisation** Verify workspace persistence and English and Swedish language switching.
 - [ ] **M5.6 Execution control and diagnostics** Verify execution controls and integrate call chains with diagnostics.

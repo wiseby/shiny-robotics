@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .pico import ROBOT_STATES, TERMINAL, decode_line, encode_line
 from .programs import (
-    ProgramError, boolean, evaluate, nonnegative_integer, pointer,
+    MAX_CALL_DEPTH, ProgramError, boolean, evaluate, nonnegative_integer, pointer,
     resolve_robot, scalar, validate_hub,
 )
 
@@ -72,7 +72,7 @@ class Run:
 
 class RunService:
     def __init__(self, transport, motor_ids=(0, 1), *, request_timeout=1.0, retries=1, poll_interval=0.25,
-                 heartbeat_interval=0.25, communication_timeout=1.0):
+                 heartbeat_interval=0.25, communication_timeout=1.0, max_call_depth=MAX_CALL_DEPTH):
         self.transport = transport
         self.motor_ids = frozenset(motor_ids)
         self.request_timeout = request_timeout
@@ -82,6 +82,9 @@ class RunService:
             raise ValueError("Heartbeat interval must be positive and below the communication timeout")
         self.heartbeat_interval = heartbeat_interval
         self.communication_timeout = communication_timeout
+        if type(max_call_depth) is not int or max_call_depth < 1:
+            raise ValueError("Maximum function call depth must be a positive integer")
+        self.max_call_depth = max_call_depth
         self.next_heartbeat = 0
         self.last_heartbeat = None
         self.supervision_started = time.monotonic()
@@ -225,9 +228,7 @@ class RunService:
 
     def submit(self, program):
         program = deepcopy(program)
-        validate_hub(program, self.motor_ids)
-        if program.get("functions"):
-            raise ProgramError("INVALID_PROGRAM", "Function execution is not available yet", "/functions")
+        validate_hub(program, self.motor_ids, max_call_depth=self.max_call_depth)
         with self.condition:
             if self.closing or self.execution_state in ACTIVE_EXECUTION_STATES:
                 raise ProgramError("RUN_ACTIVE", "The interpreter is already occupied")
@@ -354,7 +355,7 @@ class RunService:
                 self.transition("RUNNING")
                 run.state = "running"
                 self.record_diagnostic("running", "Run started", run=run)
-            self.steps(run, run.program["steps"], {}, "/steps")
+            self.execute_steps(run)
         except Cancelled:
             pass
         except ProgramError as exc:
@@ -394,29 +395,62 @@ class RunService:
                 run.step_path = None
                 self.record_run(run, "completed", "Run completed", details={"shutdown_confirmed": True})
 
-    def steps(self, run, steps, variables, path):
+    def execute_steps(self, run):
+        variables = {}
+        functions = {
+            definition["id"]: (definition, f"/functions/{index}/body")
+            for index, definition in enumerate(run.program.get("functions", []))
+        }
+        # A suspended caller resumes only after its callee's steps are exhausted.
+        frames = [self.steps(run, run.program["steps"], variables, "/steps", None)]
+        while frames:
+            self.check_stop(run)
+            invocation = next(frames[-1], None)
+            if invocation is None:
+                frames.pop()
+                continue
+            step, path, caller_parameters = invocation
+            if len(frames) - 1 >= self.max_call_depth:
+                raise ProgramError("CALL_DEPTH_EXCEEDED",
+                                   f"Maximum function call depth is {self.max_call_depth}", path)
+            definition, body_path = functions[step["function_id"]]
+            arguments_path = f"{path}/arguments"
+            bindings = {}
+            for parameter in definition["parameters"]:
+                parameter_id = parameter["id"]
+                bindings[parameter_id] = evaluate(step["arguments"][parameter_id], variables,
+                                                  pointer(arguments_path, parameter_id),
+                                                  parameters=caller_parameters)
+            frames.append(self.steps(run, definition["body"], variables, body_path, bindings))
+
+    def steps(self, run, steps, variables, path, parameters):
         for index, step in enumerate(steps):
             location = pointer(path, index)
             self.heartbeat(run)
             self.update(run, "running", path=location)
             op = step["op"]
-            if op == "set_variable":
-                variables[step["name"]] = evaluate(step["value"], variables, f"{location}/value")
+            if op == "call":
+                yield step, location, parameters
+            elif op == "set_variable":
+                variables[step["name"]] = evaluate(step["value"], variables, f"{location}/value",
+                                                    parameters=parameters)
             elif op == "wait":
                 field_path = f"{location}/duration_ms"
-                duration = nonnegative_integer(evaluate(step["duration_ms"], variables, field_path), field_path)
+                value = evaluate(step["duration_ms"], variables, field_path, parameters=parameters)
+                duration = nonnegative_integer(value, field_path)
                 if duration:
                     self.update(run, "waiting")
                     self.wait_ms(run, duration)
                     self.update(run, "running")
             elif op == "if":
                 field_path = f"{location}/condition"
-                branch = "then" if boolean(evaluate(step["condition"], variables, field_path), field_path) else "else"
-                self.steps(run, step.get(branch, []), variables, f"{location}/{branch}")
+                condition = evaluate(step["condition"], variables, field_path, parameters=parameters)
+                branch = "then" if boolean(condition, field_path) else "else"
+                yield from self.steps(run, step.get(branch, []), variables, f"{location}/{branch}", parameters)
             elif op in ("repeat", "while"):
-                self.loop(run, step, variables, location)
+                yield from self.loop(run, step, variables, location, parameters)
             else:
-                self.container(run, step, variables, location)
+                self.container(run, step, variables, location, parameters)
 
     def wait_ms(self, run, duration):
         deadline = time.monotonic_ns() + duration * 1_000_000
@@ -425,17 +459,19 @@ class RunService:
             run.stop.wait(min(remaining / 1_000_000_000, self.heartbeat_interval))
             self.check_stop(run)
 
-    def loop(self, run, step, variables, path):
+    def loop(self, run, step, variables, path, parameters):
         count = None
         if step["op"] == "repeat":
             count_path = f"{path}/count"
-            count = nonnegative_integer(evaluate(step["count"], variables, count_path), count_path)
+            value = evaluate(step["count"], variables, count_path, parameters=parameters)
+            count = nonnegative_integer(value, count_path)
         condition_path = f"{path}/condition"
         while count != 0:
             self.heartbeat(run)
             self.update(run, "running", path=path)
             if count is None:
-                if not boolean(evaluate(step["condition"], variables, condition_path), condition_path):
+                condition = evaluate(step["condition"], variables, condition_path, parameters=parameters)
+                if not boolean(condition, condition_path):
                     return
                 if not step["steps"]:
                     run.stop.wait(0.01)
@@ -443,10 +479,10 @@ class RunService:
                 if not step["steps"]:
                     return
                 count -= 1
-            self.steps(run, step["steps"], variables, f"{path}/steps")
+            yield from self.steps(run, step["steps"], variables, f"{path}/steps", parameters)
 
-    def container(self, run, step, variables, path):
-        program = resolve_robot(step["program"], variables, path, self.motor_ids)
+    def container(self, run, step, variables, path, parameters):
+        program = resolve_robot(step["program"], variables, path, self.motor_ids, parameters=parameters)
         with self.condition:
             self.update(run, "waiting_for_robot")
             self.execution_id += 1
